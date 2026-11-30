@@ -2107,14 +2107,19 @@ export async function handleAutopsyReply(report) {
                 // collection on an ambiguous match is worse than deferring it.
                 const sharedResolved = [];
                 const sharedQuarantined = new Set();
+                const isActiveAudit = (rec) => {
+                    const st = String(rec?.auditState || '').toLowerCase();
+                    return st === 'pending' || st === 'changes_requested';
+                };
+                const hasActiveAuditBody = (e) => !!(e?.cases && Object.values(e.cases).some(isActiveAudit));
                 if (arSnap && arSnap.exists()) {
                     arSnap.forEach((child) => {
                         const e = child.val();
                         if (!(e && e.isMassSingleThread === true && e.cases && typeof e.cases === 'object')) return;
                         sharedQuarantined.add(child.key);
-                        if (e.completedAt) return;
+                        if (e.completedAt && !hasActiveAuditBody(e)) return;
                         const hit = matchCollectionCase({ [child.key]: e }, ooc, name);
-                        if (hit && !hit.caseRec.completedAt) {
+                        if (hit && (!hit.caseRec.completedAt || isActiveAudit(hit.caseRec))) {
                             console.log(`[AUTO-COMPLETE] Shared collection #${child.key}: report belongs to body ${hit.ci} ("${hit.caseRec.name || ''}" ((${hit.caseRec.oocName || ''}))) — per-body completion`);
                             sharedResolved.push({
                                 key: child.key,
@@ -2139,7 +2144,7 @@ export async function handleAutopsyReply(report) {
                 for (const s of sharedResolved) entries.push(s);
                 if (multiMatch) {
                     const { key, entry, ci, caseRec } = multiMatch;
-                    if (caseRec.completedAt) {
+                    if (caseRec.completedAt && !isActiveAudit(caseRec)) {
                         console.log(`[AUTO-COMPLETE] Case ${ci} of #${key} already completed — skipping`);
                     } else {
                         // Augment the entry with per-case context for the loop below.
@@ -2153,7 +2158,12 @@ export async function handleAutopsyReply(report) {
                     arSnap.forEach((child) => {
                         if (sharedQuarantined.has(child.key)) return;
                         const entry = child.val();
-                        if (entry.completedAt) return;
+                        // A completed entry under audit (pending/changes) is an
+                        // active round: include it so a re-save can advance the
+                        // round and refresh the embed.
+                        const auditState = String(entry.auditState || '').toLowerCase();
+                        const activeAudit = auditState === 'pending' || auditState === 'changes_requested';
+                        if (entry.completedAt && !activeAudit) return;
                         entries.push({ key: child.key, entry, ref: child.ref });
                     });
                 }
