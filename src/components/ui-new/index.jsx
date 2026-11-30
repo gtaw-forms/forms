@@ -1060,23 +1060,46 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
   const charSwitchLogged = useRef(false);
   useEffect(() => {
     const isLocalHost = window.location.hostname === 'localhost';
-    // RTDB cost optimization: bell only needs incomplete cases — subscribe to
-    // the completedAt-indexed pending query instead of the full 400KB+ node,
-    // so every status write doesn't re-push history to every open tab.
-    const r = query(ref(database, 'autopsy-requested'), orderByChild('completedAt'), equalTo(null));
-    const unsub = onValue(r, (snap) => {
-      const data = snap.val();
-      const list = [];
-      if (data) {
-        Object.entries(data)
-          .filter(([, v]) => v.assignedTo && v.wasMatch && !v.completedAt && !['skipped', 'cancelled', 'denied', 'dry_run'].includes(v.caseState))
-          .forEach(([key, v]) => {
-            const detected = v.detectedAt ? new Date(v.detectedAt).getTime() : Date.now();
-            const hours = ((Date.now() - detected) / 3600000).toFixed(1);
-            list.push({ key, name: v.name || 'Unknown', oocName: v.oocName || '', assignedTo: v.assignedTo || 'Unassigned', hours, detectedAt: v.detectedAt });
-          });
-      }
-      // On localhost, ensure at least one mock entry so the UI is visible
+    // Three indexed feeds, merged by key: open work + submitted cases waiting on
+    // a supervisor + cases returned to the ME. A case with completedAt set but
+    // auditState changes_requested must still notify, which the old
+    // completedAt-only query could not do.
+    const streams = { open: new Map(), pending: new Map(), changes: new Map() };
+
+    const build = (data, status) => {
+      const map = new Map();
+      if (!data) return map;
+      Object.entries(data).forEach(([key, v]) => {
+        if (!v || !v.assignedTo || !v.wasMatch) return;
+        if (['skipped', 'cancelled', 'denied', 'dry_run'].includes(v.caseState)) return;
+        const auditState = String(v.auditState || v.audit?.state || '').toLowerCase();
+        if (status === 'open' && (v.completedAt || auditState)) return;
+        if (status === 'pending' && auditState !== 'pending') return;
+        if (status === 'changes' && auditState !== 'changes_requested') return;
+        const detected = v.detectedAt ? new Date(v.detectedAt).getTime() : Date.now();
+        map.set(key, {
+          key,
+          name: v.name || 'Unknown',
+          oocName: v.oocName || '',
+          assignedTo: v.assignedTo || 'Unassigned',
+          hours: ((Date.now() - detected) / 3600000).toFixed(1),
+          detectedAt: v.detectedAt,
+          caseNum: v.caseNum || '',
+          auditState,
+          audit: v.audit || null,
+        });
+      });
+      return map;
+    };
+
+    const publish = () => {
+      const merged = new Map([...streams.open, ...streams.pending, ...streams.changes]);
+      const list = [...merged.values()].sort((a, b) => {
+        const rank = (x) => (x.auditState === 'changes_requested' ? 0 : (x.auditState === 'pending' ? 1 : 2));
+        const r = rank(a) - rank(b);
+        if (r !== 0) return r;
+        return String(b.detectedAt || '').localeCompare(String(a.detectedAt || ''));
+      });
       if (isLocalHost && list.length === 0) {
         list.push({
           key: 'dev-demo',
@@ -1085,12 +1108,45 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
           assignedTo: 'Dr. Alyson Frost',
           hours: '2.5',
           detectedAt: new Date(Date.now() - 9000000).toISOString(),
+          caseNum: '',
+          auditState: '',
+          audit: null,
         });
       }
       setPendingAutopsies(list);
+    };
+
+    const subscribe = (status, q) => onValue(q, (snap) => {
+      streams[status] = build(snap.val(), status);
+      publish();
     });
-    return () => unsub();
+    const unsubs = [
+      subscribe('open', query(ref(database, 'autopsy-requested'), orderByChild('completedAt'), equalTo(null))),
+      subscribe('pending', query(ref(database, 'autopsy-requested'), orderByChild('auditState'), equalTo('pending'))),
+      subscribe('changes', query(ref(database, 'autopsy-requested'), orderByChild('auditState'), equalTo('changes_requested'))),
+    ];
+    return () => unsubs.forEach(unsub => unsub());
   }, []);
+
+  // One toast per changes decision, for the ME it belongs to. Keyed by the
+  // decision timestamp so a reload does not repeat it and a new round does.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const me = String(characterName || '').trim().toLowerCase();
+    const changes = pendingAutopsies.filter((a) => a.auditState === 'changes_requested' && a.audit?.decidedAt);
+    for (const a of changes.slice(0, 3)) {
+      const assigned = String(a.assignedTo || '').toLowerCase();
+      if (me && assigned && !assigned.includes(me) && !me.includes(assigned)) continue;
+      const seenKey = `phmc-audit-toast:${a.key}:${a.audit.decidedAt}`;
+      try {
+        if (localStorage.getItem(seenKey)) continue;
+        localStorage.setItem(seenKey, '1');
+      } catch { /* private mode */ }
+      const reason = String(a.audit.decisionNote || a.audit.reason || '').trim();
+      const label = [a.caseNum ? `Case ${a.caseNum}` : '', `${a.name}${a.oocName ? ` ((${a.oocName}))` : ''}`].filter(Boolean).join(' - ');
+      showNotification(`Changes requested on ${label}${reason ? ` - ${reason}` : ''}`, 'warning', 15000);
+    }
+  }, [pendingAutopsies, characterName, isAuthenticated, showNotification]);
 
   // Close bell dropdown on outside click
   useEffect(() => {
@@ -1381,16 +1437,30 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                           onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
                         >
                           <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>
+                            {a.caseNum ? <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>Case {a.caseNum} - </span> : null}
                             {a.name}{a.oocName ? <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> (({a.oocName}))</span> : ''}
                           </div>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
-                            <span style={{ fontSize: 11, color: 'var(--teal)', fontFamily: 'var(--mono)' }}>
-                              <i className="fas fa-user-md" style={{ marginRight: 4, fontSize: 10 }} />{a.assignedTo}
-                            </span>
-                            <span style={{ fontSize: 10.5, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
-                              <i className="fas fa-clock" style={{ marginRight: 3 }} />{a.hours}h
-                            </span>
-                          </div>
+                          {a.auditState === 'changes_requested' ? (
+                            <div style={{ marginTop: 4, fontSize: 11.5, color: 'var(--danger)', lineHeight: 1.4 }}>
+                              <strong>CHANGES NEEDED</strong>
+                              {a.audit?.decisionNote || a.audit?.reason ? ` - ${a.audit.decisionNote || a.audit.reason}` : ''}
+                              <div style={{ color: 'var(--text-faint)', fontSize: 10.5, marginTop: 2 }}>{a.assignedTo}</div>
+                            </div>
+                          ) : a.auditState === 'pending' ? (
+                            <div style={{ marginTop: 4, fontSize: 11.5, color: 'var(--amber)' }}>
+                              <i className="fas fa-hourglass-half" style={{ marginRight: 4 }} />AWAITING SUPERVISOR AUDIT
+                              <div style={{ color: 'var(--text-faint)', fontSize: 10.5, marginTop: 2 }}>{a.assignedTo}</div>
+                            </div>
+                          ) : (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+                              <span style={{ fontSize: 11, color: 'var(--teal)', fontFamily: 'var(--mono)' }}>
+                                <i className="fas fa-user-md" style={{ marginRight: 4, fontSize: 10 }} />{a.assignedTo}
+                              </span>
+                              <span style={{ fontSize: 10.5, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
+                                <i className="fas fa-clock" style={{ marginRight: 3 }} />{a.hours}h
+                              </span>
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
