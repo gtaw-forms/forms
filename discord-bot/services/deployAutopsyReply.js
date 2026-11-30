@@ -1997,14 +1997,23 @@ export async function handleAutopsyReply(report) {
     // A re-queued / retried / restarted entry that already has a live reply
     // edits it instead of posting a duplicate (e.g. post succeeded but marking
     // failed, or manual re-queue). deployPostId is captured by markReportComplete.
+    // A re-save after CHANGES NEEDED arrives as a NEW scheduledReports record
+    // (so its deployPostId is empty); the request entry's replyPostId is the
+    // durable identity across rounds, used only when it belongs to this thread.
     // Mass collections pass the body's own reply id (per-body, shared thread).
     const massBodyPostId = massBodyCtx ? String(massBodyCtx.caseRec?.replyPostId || '').trim() : '';
+    const trackedPostId = (!massBodyCtx
+        && arEntry
+        && String(arEntry.data?.caseTopicId || '') === String(topicId)
+        && arEntry.data?.replyPostId)
+        ? String(arEntry.data.replyPostId).trim()
+        : '';
     const result = await postOrEditReply(client, {
         topicId: massReplyTopicId,
         forumId: CASE_MGMT_FORUM_ID,
         bbCode,
         title: reportData.originalKey || undefined,
-        existingPostId: massBodyPostId || reportData.deployPostId,
+        existingPostId: massBodyPostId || reportData.deployPostId || trackedPostId || null,
         ...(massBodyCtx ? { existingPostIds: { [massBodyCtx.ci]: massBodyPostId }, bodyIndex: massBodyCtx.ci } : {}),
         dryRun: DRY,
         logTag: 'CASE-REPLY',

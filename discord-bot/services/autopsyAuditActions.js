@@ -141,13 +141,25 @@ export async function postBodyAudit({ db, mode, kind, topicId, caseIdx = null, e
     if (!message) return null;
 
     // A new round supersedes the old embed; retire it so a stale panel cannot
-    // offer an approval against the previous version.
+    // offer an approval against the previous version. The ping that announced
+    // the previous decision goes with it: the ME has acted on it, so leaving a
+    // "Changes requested" mention behind only clutters the channel.
     if (existingId && existingRound < Number(round)) {
         try {
             const oldChannelId = caseRec?.audit?.channelId || entry.audit?.channelId || channelId;
             const oldChannel = await client.channels.fetch(oldChannelId).catch(() => null);
             const oldMessage = await oldChannel?.messages?.fetch(existingId).catch(() => null);
             await oldMessage?.delete().catch(() => {});
+
+            const pingId = caseRec?.audit?.pingMessageId || entry.audit?.pingMessageId;
+            if (pingId) {
+                const pingChannelId = caseRec?.audit?.pingChannelId || entry.audit?.pingChannelId || oldChannelId;
+                const pingChannel = pingChannelId === oldChannelId
+                    ? oldChannel
+                    : await client.channels.fetch(pingChannelId).catch(() => null);
+                const ping = await pingChannel?.messages?.fetch(pingId).catch(() => null);
+                await ping?.delete().catch(() => {});
+            }
         } catch { /* old panel cleanup is best effort */ }
     }
 
@@ -157,6 +169,8 @@ export async function postBodyAudit({ db, mode, kind, topicId, caseIdx = null, e
         await db.ref(`${auditPath(topicId, caseIdx)}/audit`).update({
             messageId: message.id,
             channelId,
+            pingMessageId: null,
+            pingChannelId: null,
         }).catch(() => {});
     }
     console.log(`[AUDIT] ${mode} embed posted for ${topicId}${caseIdx != null ? ` body ${caseIdx}` : ''}`);
@@ -264,6 +278,13 @@ async function pingMe(interaction, parsed, target, kind, note) {
             ...(ref ? { reply: { messageReference: ref.id, failIfNotExists: false } } : {}),
             allowedMentions: { users: [meId], parse: [] },
         });
+        // Remember it so the next round can retire it as soon as the ME acts,
+        // instead of waiting out the fallback timer.
+        if (auditMode() !== 'shadow') {
+            await (await getDb()).ref(`${auditPath(parsed.topicId, parsed.caseIdx)}/audit`)
+                .update({ pingMessageId: ping.id, pingChannelId: ping.channelId || channel.id })
+                .catch(() => {});
+        }
         setTimeout(() => ping.delete().catch(() => {}), 5 * 60 * 1000);
     } catch { /* ping is best effort */ }
 }
