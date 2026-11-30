@@ -23,6 +23,7 @@ import {
     collectionAudit,
     collectionAuditState,
     auditCaseLabel,
+    buildAuditLinkRow,
     parseAuditCustomId,
 } from './autopsyAudit.js';
 
@@ -183,7 +184,7 @@ function decisionEmbed({ parsed, target, status, decidedBy, note }) {
     const { entry, caseRec } = target;
     const bodyCount = entry.decedentCount
         || (entry.cases ? Object.keys(entry.cases).filter((k) => /^\d+$/.test(k)).length : null);
-    return buildBodyAuditEmbed({
+    const embed = buildBodyAuditEmbed({
         kind: parsed.kind,
         status,
         topicId: parsed.topicId,
@@ -202,12 +203,23 @@ function decisionEmbed({ parsed, target, status, decidedBy, note }) {
         decidedBy,
         decisionNote: note || '',
     });
+    if (status === 'changes_requested') {
+        embed.setDescription(`${embed.data.description || ''}\n\nEdit the report in PHMC Forms and save - a new review round starts automatically.`);
+    }
+    return embed;
 }
 
 async function editAuditEmbed(interaction, parsed, target, status, decidedBy, note = '') {
     const embed = decisionEmbed({ parsed, target, status, decidedBy, note });
+    const components = status === 'changes_requested'
+        ? [buildAuditLinkRow({
+            topicId: parsed.topicId,
+            caseIdx: parsed.caseIdx,
+            caseUrl: target.entry?.caseUrl || target.entry?.topicUrl || '',
+        })]
+        : [];
     if (interaction.isButton()) {
-        const payload = { embeds: [embed], components: [] };
+        const payload = { embeds: [embed], components };
         if (interaction.deferred || interaction.replied) await interaction.message.edit(payload).catch(() => {});
         else await interaction.update(payload).catch(() => {});
         return;
@@ -216,7 +228,7 @@ async function editAuditEmbed(interaction, parsed, target, status, decidedBy, no
     if (!ref) return;
     const channel = await interaction.client.channels.fetch(ref.channelId).catch(() => null);
     const message = await channel?.messages?.fetch(ref.id).catch(() => null);
-    await message?.edit({ embeds: [embed], components: [] }).catch(() => {});
+    await message?.edit({ embeds: [embed], components }).catch(() => {});
 }
 
 async function updateRollup(db, topicId) {

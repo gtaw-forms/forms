@@ -14,6 +14,7 @@ import {
     auditReleaseBlocker,
     nextAuditRound,
     auditCaseLabel,
+    buildAuditLinkRow,
     submitStageFor,
     auditEmbedAllowed,
     distributionAllowed,
@@ -248,6 +249,24 @@ describe('auditCaseLabel', () => {
     it('omits the case number when absent and never renders empty separators', () => {
         expect(auditCaseLabel({ name: 'Jane Doe', ooc: 'OOC' })).toBe('Jane Doe ((OOC))');
         expect(auditCaseLabel({})).toBe('');
+    });
+});
+
+describe('buildAuditLinkRow', () => {
+    it('links the case thread and the web load route', () => {
+        const row = buildAuditLinkRow({
+            topicId: '10526',
+            caseIdx: null,
+            caseUrl: 'https://phmc.gta.world/viewtopic.php?t=10527',
+        }).toJSON();
+        expect(row.components[0].url).toBe('https://phmc.gta.world/viewtopic.php?t=10527');
+        expect(row.components[1].url).toBe('https://gtaw-forms.github.io/forms/#/load/10526/0');
+        expect(row.components[1].label).toBe('OPEN IN PHMC FORMS');
+    });
+
+    it('uses the body index for a mass case', () => {
+        const row = buildAuditLinkRow({ topicId: '10501', caseIdx: 2 }).toJSON();
+        expect(row.components[1].url).toBe('https://gtaw-forms.github.io/forms/#/load/10501/2');
     });
 });
 

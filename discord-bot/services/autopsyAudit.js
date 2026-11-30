@@ -335,6 +335,17 @@ export function buildBodyAuditRow({ kind = 'single', topicId, caseIdx = null, ro
     );
 }
 
+/** Link-only row for a decided embed: the case thread and the web form. */
+export const AUDIT_FORMS_URL = 'https://gtaw-forms.github.io/forms/';
+
+export function buildAuditLinkRow({ topicId, caseIdx = null, caseUrl = '' } = {}) {
+    const loadUrl = `${AUDIT_FORMS_URL}#/load/${topicId}/${caseIdx == null ? 0 : Number(caseIdx)}`;
+    return new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setLabel('VIEW CASE FILE').setStyle(ButtonStyle.Link).setURL(caseUrl || 'https://phmc.gta.world/'),
+        new ButtonBuilder().setLabel('OPEN IN PHMC FORMS').setStyle(ButtonStyle.Link).setURL(loadUrl),
+    );
+}
+
 /** Reason modal for CHANGES NEEDED / REJECT. */
 export function buildAuditReasonModal({ kind = 'single', topicId, caseIdx = null, round = 1, action } = {}) {
     const changing = action === AUDIT_ACTIONS.CHANGES;

@@ -1584,8 +1584,9 @@ export async function handleAutopsyReply(report) {
         try {
             const massSnap = await db.ref("autopsy-requested").once("value");
             const massHit = matchCollectionCase(massSnap.val() || {}, oocGuard, nameGuard);
-            if (massHit && !massHit.caseRec.completedAt) {
-                console.log(`[AUTO] ${key} belongs to open mass body #${massHit.rkey}/${massHit.ci} — bypassing duplicate guard`);
+            const massAudit = String(massHit?.caseRec?.auditState || '').toLowerCase();
+            if (massHit && (!massHit.caseRec.completedAt || massAudit === 'pending' || massAudit === 'changes_requested')) {
+                console.log(`[AUTO] ${key} belongs to open/audited mass body #${massHit.rkey}/${massHit.ci} — bypassing duplicate guard`);
             } else {
                 const guardSnap = await db.ref("autopsy-requested").orderByChild("oocName").equalTo(oocGuard).once("value");
                 let anyPending = false;
@@ -1599,13 +1600,15 @@ export async function handleAutopsyReply(report) {
                             if (!cc || String(cc.oocName || '').trim() !== oocGuard) continue;
                             if (String(cc.name || '').trim() !== nameGuard) continue;
                             matched++;
-                            if (!cc.completedAt) anyPending = true;
+                            const ccAudit = String(cc.auditState || '').toLowerCase();
+                            if (!cc.completedAt || ccAudit === 'pending' || ccAudit === 'changes_requested') anyPending = true;
                         }
                         return;
                     }
                     if (entry.name === nameGuard) {
                         matched++;
-                        if (!entry.completedAt) anyPending = true;
+                        const entryAudit = String(entry.auditState || '').toLowerCase();
+                        if (!entry.completedAt || entryAudit === 'pending' || entryAudit === 'changes_requested') anyPending = true;
                     }
                 });
                 // Only skip when at least one entry actually matched this OOC+name
