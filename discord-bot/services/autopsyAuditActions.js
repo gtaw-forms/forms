@@ -9,7 +9,7 @@
  */
 
 import { MessageFlags } from 'discord.js';
-import { isOwnerOrWhitelisted, isSupervisorUp } from './permissions.js';
+import { isSupervisorUp } from './permissions.js';
 import { state } from './deployState.js';
 import {
     AUDIT_ACTIONS,
@@ -45,6 +45,14 @@ function roleMention() {
 
 function nameOf(user) {
     return user?.tag || user?.username || 'Supervisor';
+}
+
+// Four-eyes: a supervisor cannot decide their own submission. The only
+// exception is the configured bot owner USER id (not the owner/supervisor role,
+// which overlap by default), and it is logged loudly.
+function isOwnerUser(interaction) {
+    const ownerId = String(process.env.BOT_OWNER_ID || '').trim();
+    return !!ownerId && interaction.user.id === ownerId;
 }
 
 async function ephemeral(interaction, content) {
@@ -318,9 +326,12 @@ export async function handleAuditButton(interaction) {
     }
 
     const submittedBy = target.audit?.submittedByDiscordId;
-    if (submittedBy && submittedBy === interaction.user.id && !isOwnerOrWhitelisted(interaction)) {
-        await ephemeral(interaction, 'You submitted this report; another supervisor must review it.');
-        return true;
+    if (submittedBy && submittedBy === interaction.user.id) {
+        if (!isOwnerUser(interaction)) {
+            await ephemeral(interaction, 'You submitted this report; another supervisor must review it.');
+            return true;
+        }
+        console.warn(`[AUDIT] owner self-approval override by ${interaction.user.id} on ${parsed.topicId}`);
     }
 
     if (parsed.action === AUDIT_ACTIONS.APPROVE) {
@@ -370,9 +381,12 @@ export async function handleAuditModal(interaction) {
     }
 
     const submittedBy = target.audit?.submittedByDiscordId;
-    if (submittedBy && submittedBy === interaction.user.id && !isOwnerOrWhitelisted(interaction)) {
-        await interaction.editReply({ content: 'You submitted this report; another supervisor must review it.' });
-        return true;
+    if (submittedBy && submittedBy === interaction.user.id) {
+        if (!isOwnerUser(interaction)) {
+            await interaction.editReply({ content: 'You submitted this report; another supervisor must review it.' });
+            return true;
+        }
+        console.warn(`[AUDIT] owner self-decision override by ${interaction.user.id} on ${parsed.topicId}`);
     }
 
     const nextState = parsed.action === AUDIT_ACTIONS.CHANGES

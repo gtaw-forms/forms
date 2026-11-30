@@ -9,6 +9,7 @@
  */
 
 import { getForumClient, createIsolatedClient } from './forumClient.js';
+import { createHash } from 'node:crypto';
 import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { logFnCall, sendWebhook, logStep, DeployProgressEmbed } from './deployLogger.js';
 import { notifySelfHeal, sendLogMessage } from './logChannel.js';
@@ -25,7 +26,7 @@ import { COMPLETION_TEMPLATE, buildCompletionBb } from './completionTemplate.js'
 import { isNonIdentityPlaceholder } from './doePlaceholders.js';
 import { isUnusableDmTarget, nameFallbackVerdict } from './autopsyCompletionGuards.js';
 import { isAutopsyDevTesting } from './autopsyDevTesting.js';
-import { auditMode, collectionAuditState, auditReleaseBlocker, bodyAuditStatus } from './autopsyAudit.js';
+import { auditMode, collectionAuditState, auditReleaseBlocker, bodyAuditStatus, nextAuditRound } from './autopsyAudit.js';
 
 // ── Constants ──
 export const CASE_MGMT_FORUM_ID = 266;
@@ -818,11 +819,11 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
     const auditState = mode === 'live' ? 'pending' : (mode === 'off' ? 'approved' : null);
     const prevAudit = caseRec?.audit || entry.audit || {};
     const prevState = caseRec?.auditState || entry.auditState || '';
-    const prevRound = Number(prevAudit.round) || 1;
-    // Any decided -> pending transition is a new round (changes re-save,
-    // post-approval edit, reopen). A retry while pending keeps the round.
-    const decidedBefore = prevState && prevState !== 'pending';
-    const nextRound = decidedBefore ? prevRound + 1 : prevRound;
+    const bbHash = createHash('sha256').update(String(bbCode || '')).digest('hex').slice(0, 16);
+    // Any decided -> pending transition is a new round. A still-pending re-save
+    // also bumps when the BBCode changed, so an old panel cannot approve content
+    // the supervisor never saw.
+    const nextRound = nextAuditRound({ prevAudit, prevState, bbHash });
     let submittedByDiscordId = null;
     try {
         const meName = String(reportData?.data?.coronerEmployee || '').trim();
@@ -843,6 +844,7 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
             reportKey: portalReportKey,
             reportAuthorId: portalReportAuthor,
             bbCodeUpdatedAt: Date.now(),
+            bbHash,
             ...(mode === 'off' ? { decidedAt: auditNow, decidedBy: 'AUDIT_MODE=off' } : {}),
         },
         approvedAt: auditState === 'approved' ? auditNow : null,

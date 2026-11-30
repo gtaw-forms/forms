@@ -12,6 +12,7 @@ import {
     collectionAudit,
     collectionAuditState,
     auditReleaseBlocker,
+    nextAuditRound,
     auditChannelId,
     normalizeAuditState,
     buildAuditCustomId,
@@ -164,6 +165,25 @@ describe('collectionAuditState (request-level rollup)', () => {
 
     it('is empty with no bodies', () => {
         expect(collectionAuditState({})).toBe('');
+    });
+});
+
+describe('nextAuditRound', () => {
+    it('starts at round 1', () => {
+        expect(nextAuditRound({})).toBe(1);
+    });
+
+    it('keeps the round on a retry with identical content', () => {
+        expect(nextAuditRound({ prevAudit: { round: 1, bbHash: 'abc' }, prevState: 'pending', bbHash: 'abc' })).toBe(1);
+    });
+
+    it('bumps on a pending re-save with changed content', () => {
+        expect(nextAuditRound({ prevAudit: { round: 1, bbHash: 'abc' }, prevState: 'pending', bbHash: 'def' })).toBe(2);
+    });
+
+    it('bumps after any decision', () => {
+        expect(nextAuditRound({ prevAudit: { round: 2 }, prevState: 'changes_requested', bbHash: 'x' })).toBe(3);
+        expect(nextAuditRound({ prevAudit: { round: 2 }, prevState: 'approved', bbHash: 'x' })).toBe(3);
     });
 });
 
