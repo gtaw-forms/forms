@@ -36,6 +36,7 @@ export { handleAutopsyReply } from './deployAutopsyReply.js';
 import { retryFailedCompletionSteps } from './deployAutopsyReply.js';
 import { retryFailedAssignmentReplies } from './autopsyRequestMonitor.js';
 import { processReportEdits } from './reportEdits.js';
+import { sweepAuditPanels } from './autopsyAuditActions.js';
 
 export function setAutoDeployClient(client) {
         logFnCall('autoDeploy', 'setAutoDeployClient', 'Registering Discord client');
@@ -111,6 +112,11 @@ export function buildStartupStatusV2({ caseCount = 0, desc = '', loaDesc = 'None
 
         //  Recovery heartbeat — runs ALL self-healing sweeps in sequence (startup + every 60 min)
         startRecoveryHeartbeat(db);
+
+        //  Decided audit panels retire themselves (3 h TTL); sweep often enough
+        //  that the embed's relative countdown is honest.
+        sweepAuditPanels(db).catch(() => {});
+        setInterval(() => sweepAuditPanels(db).catch(() => {}), 5 * 60 * 1000);
 
         //  Autopsy status summary — assigned cases + LOA staff
         (async () => {

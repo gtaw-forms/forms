@@ -16,6 +16,8 @@ import {
     auditCaseLabel,
     buildAuditLinkRow,
     buildBodyAuditEmbed,
+    auditPanelExpiryNote,
+    AUDIT_PANEL_TTL_MS,
     submitStageFor,
     auditEmbedAllowed,
     distributionAllowed,
@@ -302,6 +304,33 @@ describe('buildBodyAuditEmbed', () => {
     it('keeps the body position in the title for a mass body', () => {
         const embed = buildBodyAuditEmbed({ ...base, kind: 'body', bodyIndex: 2, bodyCount: 4 }).toJSON();
         expect(embed.title).toBe('Mass Autopsy Report - Body 2/4');
+    });
+});
+
+describe('auditPanelExpiryNote', () => {
+    it('uses a Discord relative timestamp so the countdown stays live', () => {
+        const expiresAt = Date.UTC(2026, 10, 30, 3, 0, 0);
+        const note = auditPanelExpiryNote(expiresAt);
+        expect(note).toBe(
+            `This request has been processed; this supervisor request will be destroyed <t:${Math.floor(expiresAt / 1000)}:R>.`,
+        );
+    });
+
+    it('is empty without an expiry', () => {
+        expect(auditPanelExpiryNote(null)).toBe('');
+    });
+
+    it('is a three-hour TTL', () => {
+        expect(AUDIT_PANEL_TTL_MS).toBe(3 * 60 * 60 * 1000);
+    });
+
+    it('only lands on a decided embed', () => {
+        const base = { topicId: '10526', caseNumber: '567', decedent: 'Unknown' };
+        const pending = buildBodyAuditEmbed({ ...base, status: 'pending', expiresAt: Date.now() + AUDIT_PANEL_TTL_MS }).toJSON();
+        expect(pending.description).not.toContain('will be destroyed');
+        const approved = buildBodyAuditEmbed({ ...base, status: 'approved', expiresAt: Date.now() + AUDIT_PANEL_TTL_MS }).toJSON();
+        expect(approved.description).toContain('will be destroyed');
+        expect(approved.description).toContain('<t:');
     });
 });
 

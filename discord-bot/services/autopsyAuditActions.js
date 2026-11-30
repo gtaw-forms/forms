@@ -25,6 +25,7 @@ import {
     auditCaseLabel,
     buildAuditLinkRow,
     parseAuditCustomId,
+    AUDIT_PANEL_TTL_MS,
 } from './autopsyAudit.js';
 
 // Shadow mirror message ids (no audit state is written in shadow).
@@ -194,7 +195,7 @@ async function auditMessageId(interaction, parsed, target) {
     return null;
 }
 
-function decisionEmbed({ parsed, target, status, decidedBy, note }) {
+function decisionEmbed({ parsed, target, status, decidedBy, note, expiresAt = null }) {
     const { entry, caseRec } = target;
     const bodyCount = entry.decedentCount
         || (entry.cases ? Object.keys(entry.cases).filter((k) => /^\d+$/.test(k)).length : null);
@@ -216,6 +217,7 @@ function decisionEmbed({ parsed, target, status, decidedBy, note }) {
         submittedAt: Date.parse(target.audit?.submittedAt) || Date.now(),
         decidedBy,
         decisionNote: note || '',
+        expiresAt,
     });
     if (status === 'changes_requested') {
         embed.setDescription(`${embed.data.description || ''}\n\nEdit the report in PHMC Forms and save - a new review round starts automatically.`);
@@ -224,7 +226,10 @@ function decisionEmbed({ parsed, target, status, decidedBy, note }) {
 }
 
 async function editAuditEmbed(interaction, parsed, target, status, decidedBy, note = '') {
-    const embed = decisionEmbed({ parsed, target, status, decidedBy, note });
+    // Decided panels retire themselves after the TTL; the countdown renders as a
+    // live Discord relative timestamp.
+    const expiresAt = Date.now() + AUDIT_PANEL_TTL_MS;
+    const embed = decisionEmbed({ parsed, target, status, decidedBy, note, expiresAt });
     // Every decided panel keeps the two links: the case thread and the web form
     // (a changes round is restarted by saving there, and an approved/rejected
     // panel is the record staff may still want to open).
@@ -233,17 +238,75 @@ async function editAuditEmbed(interaction, parsed, target, status, decidedBy, no
         caseIdx: parsed.caseIdx,
         caseUrl: target.entry?.caseUrl || target.entry?.topicUrl || '',
     })];
+    let messageId = null;
+    let channelId = null;
     if (interaction.isButton()) {
         const payload = { embeds: [embed], components };
         if (interaction.deferred || interaction.replied) await interaction.message.edit(payload).catch(() => {});
         else await interaction.update(payload).catch(() => {});
-        return;
+        messageId = interaction.message.id;
+        channelId = interaction.channelId;
+    } else {
+        const ref = await auditMessageId(interaction, parsed, target);
+        if (!ref) return;
+        const channel = await interaction.client.channels.fetch(ref.channelId).catch(() => null);
+        const message = await channel?.messages?.fetch(ref.id).catch(() => null);
+        await message?.edit({ embeds: [embed], components }).catch(() => {});
+        messageId = ref.id;
+        channelId = ref.channelId;
     }
-    const ref = await auditMessageId(interaction, parsed, target);
-    if (!ref) return;
-    const channel = await interaction.client.channels.fetch(ref.channelId).catch(() => null);
-    const message = await channel?.messages?.fetch(ref.id).catch(() => null);
-    await message?.edit({ embeds: [embed], components }).catch(() => {});
+
+    // Shadow mode touches no state.
+    if (messageId && channelId && auditMode() !== 'shadow') {
+        const db = await getDb();
+        await db.ref(`audit-panel-cleanup/${messageId}`).set({
+            channelId,
+            deleteAfter: expiresAt,
+            topicId: parsed.topicId,
+            caseIdx: parsed.caseIdx,
+        }).catch(() => {});
+    }
+}
+
+/**
+ * Delete decided audit panels whose TTL elapsed. Markers live under a tiny
+ * node so this never scans autopsy-requested. A panel already removed by a
+ * newer round yields Unknown Message, which just drops its marker.
+ */
+export async function sweepAuditPanels(db, client = state.discordClient) {
+    if (!client) return { deleted: 0 };
+    let markers;
+    try {
+        markers = (await db.ref('audit-panel-cleanup').once('value')).val() || {};
+    } catch {
+        return { deleted: 0 };
+    }
+    const now = Date.now();
+    let deleted = 0;
+    for (const [messageId, marker] of Object.entries(markers)) {
+        if (!marker || Number(marker.deleteAfter) > now) continue;
+        const channel = await client.channels.fetch(marker.channelId).catch(() => null);
+        if (!channel?.messages) {
+            await db.ref(`audit-panel-cleanup/${messageId}`).remove().catch(() => {});
+            continue;
+        }
+        let message;
+        try {
+            message = await channel.messages.fetch(messageId);
+        } catch (err) {
+            // 10008 Unknown Message: already retired (superseded round or manual
+            // delete). Any other error is transient — keep the marker.
+            if (err?.code === 10008) {
+                await db.ref(`audit-panel-cleanup/${messageId}`).remove().catch(() => {});
+            }
+            continue;
+        }
+        await message.delete().catch(() => {});
+        await db.ref(`audit-panel-cleanup/${messageId}`).remove().catch(() => {});
+        deleted++;
+    }
+    if (deleted) console.log(`[AUDIT] retired ${deleted} decided panel(s) past their TTL`);
+    return { deleted };
 }
 
 async function updateRollup(db, topicId) {

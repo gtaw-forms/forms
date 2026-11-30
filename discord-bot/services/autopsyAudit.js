@@ -217,6 +217,19 @@ export function statusLabel(status) {
     return STATUS_LABELS[status] || STATUS_LABELS.pending;
 }
 
+/**
+ * A decided panel is a notification, not the record: it retires itself. The
+ * audit trail lives in `audit-requested/<topic>` and on the web.
+ */
+export const AUDIT_PANEL_TTL_MS = 3 * 60 * 60 * 1000;
+
+/** Discord's relative timestamp keeps the countdown live without edits. */
+export function auditPanelExpiryNote(expiresAt) {
+    const unix = Math.floor(Number(expiresAt) / 1000);
+    if (!unix) return '';
+    return `This request has been processed; this supervisor request will be destroyed <t:${unix}:R>.`;
+}
+
 /** `audit_s_<topic>_<round>_<action>` or `audit_b_<topic>_<idx>_<round>_<action>`. */
 export function buildAuditCustomId({ kind = 'single', topicId, caseIdx = null, round = 1, action }) {
     if (!topicId || !action) throw new TypeError('buildAuditCustomId: topicId and action are required');
@@ -274,6 +287,7 @@ export function buildBodyAuditEmbed({
     submittedAt = Date.now(),
     decidedBy = '',
     decisionNote = '',
+    expiresAt = null,
 } = {}) {
     const isMassBody = kind === 'body' && bodyIndex != null && bodyCount != null;
     const color = AUDIT_COLORS[status] ?? AUDIT_COLORS.pending;
@@ -308,6 +322,7 @@ export function buildBodyAuditEmbed({
                 ? 'This body has been submitted. Approve it to mark it complete; the collection releases automatically when every body is approved.'
                 : 'The report is posted in the case thread. Approve to release distribution to the requesting agency.')
             : `**${statusLabel(status)}**${decidedBy ? ` by ${decidedBy}` : ''}${decisionNote ? `\n> ${decisionNote}` : ''}`,
+        status === 'pending' || !expiresAt ? '' : `\n${auditPanelExpiryNote(expiresAt)}`,
     ].filter((line) => line !== '');
 
     const embed = new EmbedBuilder()
