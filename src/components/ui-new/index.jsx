@@ -371,10 +371,10 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
     }
   }, [formKey, isAuthenticated, resolvedCredentials]);
 
-  // ── Autopsy duty warning (LFM ruling): EVERY navigation to the autopsy
-  // panel re-opens the EXTREMELY clear pop-up. No persistence, no "don't show
-  // again" — dismissal only covers the current viewing; leaving and returning
-  // (or loading another case into the form) shows it again.
+  // ── Autopsy duty warning (LFM ruling): re-opens on navigation to the autopsy
+  // panel, not when a case is loaded into an already-open panel (the user has
+  // just acknowledged it). No persistence, no "don't show again" — leaving and
+  // returning to the panel shows it again.
   useEffect(() => {
     if (formKey === 'autopsy') setShowAutopsyWarning(true);
     else setShowAutopsyWarning(false);
@@ -847,7 +847,6 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
   // the #/load/:requestId deep link (autoLoad effect below).
   const fillAutopsyForm = useCallback((morgue, entry) => {
           setShowAssignedAutopsies(false);
-          setShowAutopsyWarning(true);
           setCaseInfo({ entry: entry || null, morgue: morgue || null });
           const autopsyForm = formsData?.find(f => f.firebaseKey === 'autopsy');
           if (!autopsyForm) { showNotification('Autopsy form not found', 'warning'); return; }
