@@ -181,6 +181,10 @@ describe('nextAuditRound', () => {
         expect(nextAuditRound({ prevAudit: { round: 1, bbHash: 'abc' }, prevState: 'pending', bbHash: 'def' })).toBe(2);
     });
 
+    it('bumps a legacy record with no stored hash', () => {
+        expect(nextAuditRound({ prevAudit: { round: 1 }, prevState: 'pending', bbHash: 'abc' })).toBe(2);
+    });
+
     it('bumps after any decision', () => {
         expect(nextAuditRound({ prevAudit: { round: 2 }, prevState: 'changes_requested', bbHash: 'x' })).toBe(3);
         expect(nextAuditRound({ prevAudit: { round: 2 }, prevState: 'approved', bbHash: 'x' })).toBe(3);

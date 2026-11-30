@@ -177,7 +177,10 @@ export function auditReleaseBlocker({ record = {}, collection = null, scope = 'c
 export function nextAuditRound({ prevAudit = {}, prevState = '', bbHash = '' } = {}) {
     const prevRound = Number(prevAudit.round) || 1;
     const decidedBefore = !!prevState && prevState !== 'pending';
-    const contentChanged = !!prevAudit.bbHash && !!bbHash && prevAudit.bbHash !== bbHash;
+    // A prior audit without a stored hash (submitted before the hash shipped)
+    // counts as changed once, so its old panel cannot approve new content.
+    const hasPrev = !!prevState || Number(prevAudit.round) > 0;
+    const contentChanged = hasPrev && prevAudit.bbHash !== bbHash;
     return (decidedBefore || contentChanged) ? prevRound + 1 : prevRound;
 }
 

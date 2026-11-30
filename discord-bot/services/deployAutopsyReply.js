@@ -819,7 +819,7 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
     const auditState = mode === 'live' ? 'pending' : (mode === 'off' ? 'approved' : null);
     const prevAudit = caseRec?.audit || entry.audit || {};
     const prevState = caseRec?.auditState || entry.auditState || '';
-    const bbHash = createHash('sha256').update(String(bbCode || '')).digest('hex').slice(0, 16);
+    const bbHash = createHash('sha256').update(String(bbCode || '')).digest('hex');
     // Any decided -> pending transition is a new round. A still-pending re-save
     // also bumps when the BBCode changed, so an old panel cannot approve content
     // the supervisor never saw.
