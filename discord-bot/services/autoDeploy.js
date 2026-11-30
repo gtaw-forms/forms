@@ -41,6 +41,11 @@ import { sweepAuditPanels } from './autopsyAuditActions.js';
 export function setAutoDeployClient(client) {
         logFnCall('autoDeploy', 'setAutoDeployClient', 'Registering Discord client');
     state.discordClient = client;
+    // The audit-panel sweep needs the client; startAutoDeploy runs before this
+    // registration, so its immediate call is a no-op. Sweep now that it is set.
+    try {
+        sweepAuditPanels(firebase.db).catch(() => {});
+    } catch { /* non-fatal */ }
 }
 
 /**
@@ -114,8 +119,8 @@ export function buildStartupStatusV2({ caseCount = 0, desc = '', loaDesc = 'None
         startRecoveryHeartbeat(db);
 
         //  Decided audit panels retire themselves (3 h TTL); sweep often enough
-        //  that the embed's relative countdown is honest.
-        sweepAuditPanels(db).catch(() => {});
+        //  that the embed's relative countdown is honest. The first real sweep
+        //  runs in setAutoDeployClient (the client is not registered yet here).
         setInterval(() => sweepAuditPanels(db).catch(() => {}), 5 * 60 * 1000);
 
         //  Autopsy status summary — assigned cases + LOA staff
