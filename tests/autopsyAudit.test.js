@@ -47,6 +47,11 @@ describe('bodyAuditStatus', () => {
         expect(bodyAuditStatus({ completedAt: 'x', approvedAt: 'x', auditState: 'pending' })).toBe('pending');
         expect(bodyAuditStatus({ completedAt: 'x', approvedAt: 'x', auditState: 'approved' })).toBe('approved');
     });
+
+    it('treats not_required as releasable once submitted', () => {
+        expect(bodyAuditStatus({ completedAt: 'x', auditState: 'not_required' })).toBe('approved');
+        expect(bodyAuditStatus({ auditState: 'not_required' })).toBe('outstanding');
+    });
 });
 
 describe('collectionAudit', () => {

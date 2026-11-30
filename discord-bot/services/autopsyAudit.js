@@ -72,18 +72,17 @@ export function normalizeAuditState(raw) {
 
 /**
  * Effective audit status for one case record.
- * - approved wins over completedAt (a body can be approved after a re-save)
- * - completedAt with no decision is `pending`
- * - no completedAt is `outstanding`
+ * An explicit `auditState` always wins, so a re-save writing `pending` is not
+ * masked by a stale `approvedAt`. Legacy records without a state fall back to
+ * `approvedAt` / `completedAt`; `not_required` is releasable once submitted.
  */
 export function bodyAuditStatus(c = {}) {
     const raw = normalizeAuditState(c.auditState ?? c.audit?.state);
-    // An explicit state always wins. In particular, a re-save writes `pending`
-    // and must not be masked by a stale `approvedAt` from the previous round.
     if (raw === AUDIT_STATES.APPROVED) return 'approved';
     if (raw === AUDIT_STATES.CHANGES_REQUESTED) return 'changes_requested';
     if (raw === AUDIT_STATES.REJECTED) return 'rejected';
     if (raw === AUDIT_STATES.CANCELLED) return 'cancelled';
+    if (raw === AUDIT_STATES.NOT_REQUIRED) return c.completedAt ? 'approved' : 'outstanding';
     if (raw === AUDIT_STATES.PENDING) return 'pending';
     // Legacy records carry only the timestamps.
     if (c.approvedAt) return 'approved';
@@ -220,8 +219,10 @@ export function buildBodyAuditEmbed({
     return embed;
 }
 
-/** Action row for a pending audit embed. */
-export function buildBodyAuditRow({ kind = 'single', topicId, caseIdx = null, round = 1, caseUrl = '' } = {}) {
+/** Action row for a pending audit embed. `rejectLabel` is `CANCEL BODY` for a
+ * mass body (the action excludes that body from the batch) and `REJECT` for a
+ * single case (terminal). */
+export function buildBodyAuditRow({ kind = 'single', topicId, caseIdx = null, round = 1, caseUrl = '', rejectLabel = 'REJECT' } = {}) {
     const link = caseUrl || 'https://phmc.gta.world/';
     return new ActionRowBuilder().addComponents(
         new ButtonBuilder().setLabel('VIEW CASE FILE').setStyle(ButtonStyle.Link).setURL(link),
@@ -235,7 +236,7 @@ export function buildBodyAuditRow({ kind = 'single', topicId, caseIdx = null, ro
             .setStyle(ButtonStyle.Primary),
         new ButtonBuilder()
             .setCustomId(buildAuditCustomId({ kind, topicId, caseIdx, round, action: AUDIT_ACTIONS.REJECT }))
-            .setLabel('REJECT')
+            .setLabel(rejectLabel)
             .setStyle(ButtonStyle.Danger),
     );
 }

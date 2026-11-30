@@ -101,7 +101,7 @@ function buildLiveMassV2(panelId, allGroups, discordByMe, { devReassign, compact
     // "Complete" means all bodies approved once the audit state exists; before
     // the first decision the legacy completedAt meaning is preserved so
     // existing panels do not suddenly read as incomplete.
-    const auditActive = flat.some((b) => b && (b.approved === true || b.auditState === 'approved' || b.auditState === 'changes_requested' || b.auditState === 'cancelled'));
+    const auditActive = flat.some((b) => b && (b.approved === true || b.auditState === 'approved' || b.auditState === 'changes_requested' || b.auditState === 'cancelled' || b.auditState === 'rejected'));
     const settled = (b) => !!b && (b.approved === true || b.auditState === 'approved' || b.auditState === 'cancelled');
     return buildMassPanelV2Payload(panelId, allGroups, discordByMe, {
         totalMeCount: allGroups.length,
@@ -313,6 +313,7 @@ export function buildMassPanelV2Payload(panelId, groups, discordByMe, { noPing, 
     const approvedCount = allBodies.filter((b) => b && (b.approved === true || String(b.auditState || '').toLowerCase() === 'approved')).length;
     const changesCount = allBodies.filter((b) => b && (String(b.auditState || '').toLowerCase() === 'changes_requested' || b.changesRequested === true)).length;
     const cancelledCount = allBodies.filter((b) => b && String(b.auditState || '').toLowerCase() === 'cancelled').length;
+    const rejectedCount = allBodies.filter((b) => b && String(b.auditState || '').toLowerCase() === 'rejected').length;
     const pendingCount = allBodies.filter((b) => {
         if (!b || !b.completed) return false;
         const st = String(b.auditState || '').toLowerCase();
@@ -412,7 +413,8 @@ export function buildMassPanelV2Payload(panelId, groups, discordByMe, { noPing, 
         `${caseRef ? `${caseRef}\n` : ''}` +
         `**Status:** ${outstandingCount} outstanding · ${pendingCount} pending audit · ${approvedCount} approved` +
         (changesCount > 0 ? ` · ${changesCount} changes needed` : '') +
-        (cancelledCount > 0 ? ` · ${cancelledCount} cancelled` : '') + '.';
+        (cancelledCount > 0 ? ` · ${cancelledCount} cancelled` : '') +
+        (rejectedCount > 0 ? ` · ${rejectedCount} rejected` : '') + '.';
     const footerText = 'PHMC Dept. of Forensic Medicine — mass turnaround 5–7 days. Full detail (dates, times, locations) on your button.';
     // Usage hint (top of panel — buttons carry last names only, so the full
     // ME name can't fit on them; this line explains the pattern instead).
