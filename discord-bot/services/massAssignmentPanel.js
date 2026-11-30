@@ -281,9 +281,11 @@ function bodyShortLine(b) {
     const auditState = String(b.auditState || '').toLowerCase();
     const stateLabel = auditState === 'cancelled'
         ? 'CANCELLED'
-        : ((auditState === 'changes_requested' || b.changesRequested === true)
-            ? 'CHANGES NEEDED'
-            : ((b.approved === true || auditState === 'approved') ? 'APPROVED' : (b.completed ? 'PENDING AUDIT' : 'OUTSTANDING')));
+        : (auditState === 'rejected'
+            ? 'REJECTED'
+            : ((auditState === 'changes_requested' || b.changesRequested === true)
+                ? 'CHANGES NEEDED'
+                : ((b.approved === true || auditState === 'approved') ? 'APPROVED' : (b.completed ? 'PENDING AUDIT' : 'OUTSTANDING'))));
     const tags = [
         b.deathType ? b.deathType : '',
         b.morgue && b.morgue.found
@@ -465,9 +467,11 @@ export function buildMeSliceText(group) {
         const auditState = String(b.auditState || '').toLowerCase();
         const stateLabel = auditState === 'cancelled'
             ? 'CANCELLED'
-            : ((auditState === 'changes_requested' || b.changesRequested === true)
-                ? 'CHANGES NEEDED'
-                : ((b.approved === true || auditState === 'approved') ? 'APPROVED' : (b.completed ? 'PENDING AUDIT' : 'OUTSTANDING')));
+            : (auditState === 'rejected'
+                ? 'REJECTED'
+                : ((auditState === 'changes_requested' || b.changesRequested === true)
+                    ? 'CHANGES NEEDED'
+                    : ((b.approved === true || auditState === 'approved') ? 'APPROVED' : (b.completed ? 'PENDING AUDIT' : 'OUTSTANDING'))));
         const meta = [
             b.sex ? `Sex: ${b.sex}` : '',
             b.deathType ? `Type: ${b.deathType}` : '',

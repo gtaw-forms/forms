@@ -161,6 +161,7 @@ function morgueTag(morgue) {
 function auditTag(b) {
     const state = String(b?.auditState || '').toLowerCase();
     if (state === 'cancelled') return 'CANCELLED';
+    if (state === 'rejected') return 'REJECTED';
     if (state === 'changes_requested' || b?.changesRequested === true) return 'CHANGES NEEDED';
     if (state === 'approved' || b?.approved === true) return 'APPROVED';
     if (b?.completed) return 'PENDING AUDIT';

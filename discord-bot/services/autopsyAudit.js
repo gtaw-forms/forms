@@ -78,10 +78,15 @@ export function normalizeAuditState(raw) {
  */
 export function bodyAuditStatus(c = {}) {
     const raw = normalizeAuditState(c.auditState ?? c.audit?.state);
-    if (raw === AUDIT_STATES.APPROVED || c.approvedAt) return 'approved';
+    // An explicit state always wins. In particular, a re-save writes `pending`
+    // and must not be masked by a stale `approvedAt` from the previous round.
+    if (raw === AUDIT_STATES.APPROVED) return 'approved';
     if (raw === AUDIT_STATES.CHANGES_REQUESTED) return 'changes_requested';
     if (raw === AUDIT_STATES.REJECTED) return 'rejected';
     if (raw === AUDIT_STATES.CANCELLED) return 'cancelled';
+    if (raw === AUDIT_STATES.PENDING) return 'pending';
+    // Legacy records carry only the timestamps.
+    if (c.approvedAt) return 'approved';
     if (c.completedAt) return 'pending';
     return 'outstanding';
 }

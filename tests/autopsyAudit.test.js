@@ -42,6 +42,11 @@ describe('bodyAuditStatus', () => {
         expect(normalizeAuditState('APPROVED')).toBe('approved');
         expect(normalizeAuditState('nonsense')).toBe('');
     });
+
+    it('lets a re-save pending override a stale approvedAt', () => {
+        expect(bodyAuditStatus({ completedAt: 'x', approvedAt: 'x', auditState: 'pending' })).toBe('pending');
+        expect(bodyAuditStatus({ completedAt: 'x', approvedAt: 'x', auditState: 'approved' })).toBe('approved');
+    });
 });
 
 describe('collectionAudit', () => {
