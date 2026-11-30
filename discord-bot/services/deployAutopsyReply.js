@@ -1674,7 +1674,13 @@ export async function handleAutopsyReply(report) {
             try {
                 const allSharedSnap = await db.ref("autopsy-requested").once("value");
                 const hit = matchCollectionCase(allSharedSnap.val() || {}, ooc, name);
-                if (hit && isSharedThreadCollection(hit.entry) && hit.entry.caseTopicId) sharedHit = hit;
+                if (hit && isSharedThreadCollection(hit.entry) && hit.entry.caseTopicId
+                    && !hit.entry.completedAt && !hit.caseRec?.completedAt) {
+                    sharedHit = hit;
+                } else if (hit && isSharedThreadCollection(hit.entry)
+                    && (hit.entry.completedAt || hit.caseRec?.completedAt)) {
+                    console.log(`[AUTO] Shared collection #${hit.rkey} body ${hit.ci} is already completed - ignoring it for this report`);
+                }
             } catch (e) {
                 console.warn('[AUTO] Shared-thread fast path lookup failed:', e.message);
             }
@@ -1947,11 +1953,11 @@ export async function handleAutopsyReply(report) {
         if (mOoc || (mName && !isNonIdentityPlaceholder(mName))) {
             const mSnap = await db.ref('autopsy-requested').once('value');
             const hit = matchCollectionCase(mSnap.val() || {}, mOoc, mName);
-            if (hit && isSharedThreadCollection(hit.entry)) {
+            if (hit && isSharedThreadCollection(hit.entry) && !hit.entry.completedAt && !hit.caseRec?.completedAt) {
                 massBodyCtx = hit;
                 massReplyTopicId = String(hit.entry.caseTopicId || hit.entry.topicId || topicId);
                 console.log(`[AUTO] Mass collection #${hit.rkey} body ${hit.ci} — per-body reply in shared thread #${massReplyTopicId}`);
-            } else if (hit && hit.caseRec && hit.caseRec.replyPostId) {
+            } else if (hit && hit.caseRec && hit.caseRec.replyPostId && !hit.caseRec.completedAt && !hit.entry.completedAt) {
                 // Per-topic multi whose case already tracked its own reply —
                 // reuse it for edit-in-place on re-runs.
                 massBodyCtx = hit;
