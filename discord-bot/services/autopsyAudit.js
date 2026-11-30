@@ -213,7 +213,8 @@ export function auditCaseLabel({ caseNum = '', name = '', ooc = '', bodyIndex = 
     return parts.join(' - ');
 }
 
-export function statusLabel(status) {    return STATUS_LABELS[status] || STATUS_LABELS.pending;
+export function statusLabel(status) {
+    return STATUS_LABELS[status] || STATUS_LABELS.pending;
 }
 
 /** `audit_s_<topic>_<round>_<action>` or `audit_b_<topic>_<idx>_<round>_<action>`. */
@@ -276,10 +277,24 @@ export function buildBodyAuditEmbed({
 } = {}) {
     const isMassBody = kind === 'body' && bodyIndex != null && bodyCount != null;
     const color = AUDIT_COLORS[status] ?? AUDIT_COLORS.pending;
+    // The stored caseTitle already reads "Case 567 - <subject> [FACTION] - <ME>",
+    // so prefixing it again produced "Case #567 - Case 567 - ...". Strip the
+    // stored prefix and the trailing ME name before rebuilding the line.
+    const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    let subject = String(caseTitle || '').trim();
+    if (caseNumber) {
+        subject = subject
+            .replace(new RegExp(`^Case\\s*#?\\s*${escapeRe(caseNumber)}\\s*[-:]\\s*`, 'i'), '')
+            .trim();
+    }
+    if (me) subject = subject.replace(new RegExp(`\\s*-\\s*${escapeRe(me)}\\s*$`, 'i'), '').trim();
+    const isMassTitle = /^Mass Autopsy\b/i.test(subject);
     const title = isMassBody
         ? `Mass Autopsy Report - Body ${bodyIndex}/${bodyCount}`
-        : 'Autopsy Report Awaiting Audit';
-    const caseLine = [caseNumber ? `Case #${caseNumber}` : '', caseTitle].filter(Boolean).join(' - ');
+        : isMassTitle
+            ? `Mass Autopsy Report${status === 'pending' ? ' Awaiting Audit' : ` - ${statusLabel(status)}`}`
+            : `Autopsy Report${status === 'pending' ? ' Awaiting Audit' : ` - ${statusLabel(status)}`}`;
+    const caseLine = [caseNumber ? `Case #${caseNumber}` : '', subject].filter(Boolean).join(' - ');
     const submittedUnix = Math.floor(Number(submittedAt) / 1000);
 
     const lines = [

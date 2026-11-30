@@ -15,6 +15,7 @@ import {
     nextAuditRound,
     auditCaseLabel,
     buildAuditLinkRow,
+    buildBodyAuditEmbed,
     submitStageFor,
     auditEmbedAllowed,
     distributionAllowed,
@@ -267,6 +268,40 @@ describe('buildAuditLinkRow', () => {
     it('uses the body index for a mass case', () => {
         const row = buildAuditLinkRow({ topicId: '10501', caseIdx: 2 }).toJSON();
         expect(row.components[1].url).toBe('https://gtaw-forms.github.io/forms/#/load/10501/2');
+    });
+});
+
+describe('buildBodyAuditEmbed', () => {
+    const base = {
+        topicId: '10526',
+        caseNumber: '567',
+        caseTitle: 'Case 567 - Unknown ((Autopsy Test)) [LSPD] - Alyson Frost',
+        decedent: 'Unknown',
+        ooc: 'Autopsy Test',
+        me: 'Alyson Frost',
+        deathType: 'Natural',
+        caseUrl: 'https://phmc.gta.world/viewtopic.php?t=10527',
+    };
+
+    it('does not repeat the Case prefix the stored title already carries', () => {
+        const embed = buildBodyAuditEmbed(base).toJSON();
+        expect(embed.description).toContain('**Case #567 - Unknown ((Autopsy Test)) [LSPD]**');
+        expect(embed.description).not.toContain('Case #567 - Case 567');
+        expect(embed.description).not.toContain('Alyson Frost**');
+    });
+
+    it('names the decided state in the title instead of Awaiting Audit', () => {
+        expect(buildBodyAuditEmbed({ ...base, status: 'pending' }).toJSON().title)
+            .toBe('Autopsy Report Awaiting Audit');
+        expect(buildBodyAuditEmbed({ ...base, status: 'changes_requested' }).toJSON().title)
+            .toBe('Autopsy Report - Changes needed');
+        expect(buildBodyAuditEmbed({ ...base, status: 'approved' }).toJSON().title)
+            .toBe('Autopsy Report - Approved');
+    });
+
+    it('keeps the body position in the title for a mass body', () => {
+        const embed = buildBodyAuditEmbed({ ...base, kind: 'body', bodyIndex: 2, bodyCount: 4 }).toJSON();
+        expect(embed.title).toBe('Mass Autopsy Report - Body 2/4');
     });
 });
 
