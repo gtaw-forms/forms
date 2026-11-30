@@ -3,6 +3,8 @@ import { database } from '../../firebase';
 import { ref, onValue, get, query, orderByChild, equalTo, push } from 'firebase/database';
 import { getUserOAuthIdentity } from '../../utils/logging';
 import { matchTerms, isUsableToken, oocFromParsedName } from '../../utils/doePlaceholders';
+import { AUDIT_VISIBLE_STATES, normalizeAuditState } from '../../utils/autopsyAuditStatus';
+import AuditStatusChip from '../ui-new/AuditStatusChip';
 
 const MOCK_ROTATION_LIST = ['Dr. Alyson Frost', 'Dr. Marcus Reed', 'Dr. Emily Hart', 'Dr. Sarah Mitchell', 'Dr. James Walker'];
 
@@ -35,6 +37,87 @@ const collapseDeathType = (raw) => {
     if (ck && !pk) return 'CK';
     if (pk && !ck) return 'PK';
     return '';
+};
+
+// A submitted report keeps `completedAt` (the ME save) while it awaits a
+// supervisor decision, so it drops out of the completedAt==null query. These
+// states are what the second/third auditState queries bring back.
+const isAuditVisible = (rec) => AUDIT_VISIBLE_STATES.includes(
+    normalizeAuditState(rec?.auditState ?? rec?.audit?.state)
+);
+
+// One row per assigned case/body. Used for every query snapshot so the merge
+// stays keyed by entry id (`<requestKey>` or `<requestKey>/cases/<idx>`).
+const buildAssignmentEntries = (data) => {
+    const list = [];
+    if (!data) return list;
+    Object.entries(data).forEach(([k, v]) => {
+        if (!v || !v.wasMatch) return;
+        if (['skipped', 'cancelled', 'denied', 'dry_run'].includes(v.caseState)) return;
+
+        // Multi-decedent request (split into one case per decedent): emit ONE
+        // entry per case, each under its own assigned ME.
+        if (v.caseState === 'multi' && v.cases) {
+            Object.entries(v.cases).forEach(([ci, c]) => {
+                if (!c || !c.assignedTo) return;
+                // Completed bodies stay only when they are audit-visible.
+                if (c.completedAt && !isAuditVisible(c) && !isAuditVisible(v)) return;
+                const parsedTitle = parseCaseTitle(c.caseTitle || '');
+                list.push({
+                    id: `${k}/cases/${ci}`,
+                    name: c.name || parsedTitle.name || v.name || '?',
+                    oocName: c.oocName || parsedTitle.oocName || v.oocName || oocFromParsedName(v.parsed?.decedentName) || '',
+                    faction: v.faction || '',
+                    assignedTo: c.assignedTo,
+                    topicUrl: v.topicUrl || '',
+                    caseUrl: c.caseUrl || v.caseUrl || '',
+                    detectedAt: v.detectedAt || '',
+                    // Per-body PK/CK (mixed mass requests); the request-level
+                    // sentence is only the fallback.
+                    deathType: collapseDeathType(c.deathType) || collapseDeathType(v.parsed?.deathType) || '',
+                    // Audit state may be per body; the request-level value is
+                    // only the fallback.
+                    auditState: c.auditState || v.auditState || '',
+                    audit: c.audit || v.audit || null,
+                    approvedAt: c.approvedAt || v.approvedAt || null,
+                    completedAt: c.completedAt || null,
+                    deployStatus: c.deployStatus || v.deployStatus || null,
+                    // Mass bodies carry their own DOD/TOD/location on cases/<i>
+                    // — v.parsed is the shared Section 1/3/4 stub with decedent
+                    // keys stripped, so scoring and the match log must read the
+                    // per-body row here.
+                    parsed: {
+                        ...(v.parsed || {}),
+                        decedentName: c.name && c.oocName ? `${c.name} ((${c.oocName}))` : (c.name || v.parsed?.decedentName || ''),
+                        sex: c.sex || v.parsed?.sex || '',
+                        ethnicity: c.ethnicity || v.parsed?.ethnicity || '',
+                        dateOfDeath: c.dateOfDeath || v.parsed?.dateOfDeath || '',
+                        timeOfDeath: c.timeOfDeath || v.parsed?.timeOfDeath || '',
+                        placeOfDeath: c.placeOfDeath || v.parsed?.placeOfDeath || '',
+                        deathType: c.deathType || v.parsed?.deathType || '',
+                    },
+                });
+            });
+            return;
+        }
+
+        if (!v.assignedTo) return;
+        if (v.completedAt && !isAuditVisible(v)) return;
+        list.push({
+            id: k, name: v.name || '?', oocName: v.oocName || oocFromParsedName(v.parsed?.decedentName) || '',
+            faction: v.faction || '', assignedTo: v.assignedTo,
+            topicUrl: v.topicUrl || '', caseUrl: v.caseUrl || '',
+            detectedAt: v.detectedAt || '',
+            deathType: collapseDeathType(v.deathType) || collapseDeathType(v.parsed?.deathType) || '',
+            auditState: v.auditState || '',
+            audit: v.audit || null,
+            approvedAt: v.approvedAt || null,
+            completedAt: v.completedAt || null,
+            deployStatus: v.deployStatus || null,
+            parsed: v.parsed || null,
+        });
+    });
+    return list;
 };
 
 const AssignedAutopsiesModal = ({ show, onClose, onLoadCase, factionsData, loadMorgueRecords }) => {
@@ -70,69 +153,30 @@ const AssignedAutopsiesModal = ({ show, onClose, onLoadCase, factionsData, loadM
             }
         });
 
-        // RTDB cost optimization: pending-only query (completedAt index) instead
-        // of the full node — same set this view already filters to below.
-        const r = query(ref(database, 'autopsy-requested'), orderByChild('completedAt'), equalTo(null));
-        const unsub = onValue(r, (snap) => {
-            const data = snap.val();
-            const list = [];
-            if (data) {
-                Object.entries(data)
-                    .filter(([, v]) => v.wasMatch && !v.completedAt && !['skipped', 'cancelled', 'denied', 'dry_run'].includes(v.caseState) && (v.assignedTo || (v.caseState === 'multi' && v.cases)))
-                    .flatMap(([k, v]) => {
-                        // Multi-decedent request (split into one case per decedent):
-                        // emit ONE entry per case, each under its own assigned ME.
-                        if (v.caseState === 'multi' && v.cases) {
-                            const entries = [];
-                            Object.entries(v.cases).forEach(([ci, c]) => {
-                                if (!c.assignedTo || c.completedAt) return;
-                                const parsedTitle = parseCaseTitle(c.caseTitle || '');
-                                entries.push({
-                                    id: `${k}/cases/${ci}`,
-                                    name: c.name || parsedTitle.name || v.name || '?',
-                                    oocName: c.oocName || parsedTitle.oocName || v.oocName || oocFromParsedName(v.parsed?.decedentName) || '',
-                                    faction: v.faction || '',
-                                    assignedTo: c.assignedTo,
-                                    topicUrl: v.topicUrl || '',
-                                    caseUrl: c.caseUrl || v.caseUrl || '',
-                                    detectedAt: v.detectedAt || '',
-                                    // Per-body PK/CK (mixed mass requests); the
-                                    // request-level sentence is only the fallback.
-                                    deathType: collapseDeathType(c.deathType) || collapseDeathType(v.parsed?.deathType) || '',
-                                    // Mass bodies carry their own DOD/TOD/location on
-                                    // cases/<i> — v.parsed is the shared Section 1/3/4
-                                    // stub with decedent keys stripped, so scoring and
-                                    // the match log must read the per-body row here.
-                                    parsed: {
-                                        ...(v.parsed || {}),
-                                        decedentName: c.name && c.oocName ? `${c.name} ((${c.oocName}))` : (c.name || v.parsed?.decedentName || ''),
-                                        sex: c.sex || v.parsed?.sex || '',
-                                        ethnicity: c.ethnicity || v.parsed?.ethnicity || '',
-                                        dateOfDeath: c.dateOfDeath || v.parsed?.dateOfDeath || '',
-                                        timeOfDeath: c.timeOfDeath || v.parsed?.timeOfDeath || '',
-                                        placeOfDeath: c.placeOfDeath || v.parsed?.placeOfDeath || '',
-                                        deathType: c.deathType || v.parsed?.deathType || '',
-                                    },
-                                });
-                            });
-                            return entries;
-                        }
-                        if (!v.assignedTo) return [];
-                        return [{
-                            id: k, name: v.name || '?', oocName: v.oocName || oocFromParsedName(v.parsed?.decedentName) || '',
-                            faction: v.faction || '', assignedTo: v.assignedTo,
-                            topicUrl: v.topicUrl || '', caseUrl: v.caseUrl || '',
-                            detectedAt: v.detectedAt || '',
-                            deathType: collapseDeathType(v.deathType) || collapseDeathType(v.parsed?.deathType) || '',
-                            parsed: v.parsed || null,
-                        }];
-                    })
-                    .sort((a, b) => (b.detectedAt || '').localeCompare(a.detectedAt || ''))
-                    .forEach(e => list.push(e));
-            }
-            setAssignments(list);
+        // RTDB cost optimization: indexed queries instead of the full node.
+        //   1) open assignments — completedAt still unset;
+        //   2) submitted reports waiting on a supervisor decision. A submitted
+        //      report keeps completedAt (the ME save), so it disappears from
+        //      (1); the auditState queries bring it back.
+        // Merge all snapshots by entry id (`<requestKey>` or
+        // `<requestKey>/cases/<idx>`), de-duped with the audit snapshot winning
+        // over the open one. No RTDB path or `completedAt` meaning changes.
+        const streams = { open: new Map(), pending: new Map(), changes: new Map() };
+        const publish = () => {
+            const merged = new Map([...streams.open, ...streams.pending, ...streams.changes]);
+            setAssignments([...merged.values()]
+                .sort((a, b) => (b.detectedAt || '').localeCompare(a.detectedAt || '')));
+        };
+        const subscribe = (stream, q) => onValue(q, (snap) => {
+            streams[stream] = new Map(buildAssignmentEntries(snap.val()).map(e => [e.id, e]));
+            publish();
         });
-        return () => unsub();
+        const unsubs = [
+            subscribe('open', query(ref(database, 'autopsy-requested'), orderByChild('completedAt'), equalTo(null))),
+            subscribe('pending', query(ref(database, 'autopsy-requested'), orderByChild('auditState'), equalTo('pending'))),
+            subscribe('changes', query(ref(database, 'autopsy-requested'), orderByChild('auditState'), equalTo('changes_requested'))),
+        ];
+        return () => unsubs.forEach(unsub => unsub());
     }, [show]);
 
     // ── Group by assigned ME (includes MEs from rotation with 0 cases) ──
@@ -478,7 +522,7 @@ const AssignedAutopsiesModal = ({ show, onClose, onLoadCase, factionsData, loadM
                                                             {a.name}
                                                             {a.oocName && <span style={{ color: 'var(--text-muted)', fontWeight: 400, fontSize: 12 }}> (({a.oocName}))</span>}
                                                         </div>
-                                                        <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 5 }}>
+                                                        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 5 }}>
                                                             {a.faction && (
                                                                 <span style={{ fontSize: 10.5, fontFamily: 'var(--mono)', color: 'var(--text-faint)' }}>
                                                                     <i className="fas fa-shield-alt" style={{ marginRight: 3, fontSize: 10 }} />{a.faction}
@@ -495,6 +539,7 @@ const AssignedAutopsiesModal = ({ show, onClose, onLoadCase, factionsData, loadM
                                                                     fontFamily: 'var(--mono)', letterSpacing: 0.5,
                                                                 }}>{a.deathType}</span>
                                                             )}
+                                                            <AuditStatusChip record={a} showReason style={{ flexBasis: '100%', marginTop: 2 }} />
                                                         </div>
                                                     </div>
                                                     <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0, marginLeft: 12 }}>

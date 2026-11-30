@@ -18,6 +18,7 @@ import SavedReportsModal from '../Modals/SavedReportsModal';
 import FixDeployedReportModal from '../Modals/FixDeployedReportModal';
 import AssignedAutopsiesModal from '../Modals/AssignedAutopsiesModal';
 import AutopsyDutyWarningModal from './AutopsyDutyWarningModal';
+import AuditStatusChip from './AuditStatusChip';
 import MapModal from '../Modals/MapModal';
 import PrototypeFieldRenderer from './PrototypeFieldRenderer';
 import MorgueBrowser from './MorgueBrowser';
@@ -956,6 +957,11 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
             faction: v.faction || '', assignedTo: c.assignedTo,
             topicUrl: v.topicUrl || '', caseUrl: c.caseUrl || v.caseUrl || '',
             detectedAt: v.detectedAt || '',
+            auditState: c.auditState || v.auditState || '',
+            audit: c.audit || v.audit || null,
+            approvedAt: c.approvedAt || v.approvedAt || null,
+            completedAt: c.completedAt || null,
+            deployStatus: c.deployStatus || v.deployStatus || null,
             // Mass bodies carry their own DOD/TOD/location on cases/<i> —
             // v.parsed is the shared stub with decedent keys stripped.
             parsed: {
@@ -975,6 +981,11 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
             faction: v.faction || '', assignedTo: v.assignedTo,
             topicUrl: v.topicUrl || '', caseUrl: v.caseUrl || '',
             detectedAt: v.detectedAt || '', parsed: v.parsed || null,
+            auditState: v.auditState || '',
+            audit: v.audit || null,
+            approvedAt: v.approvedAt || null,
+            completedAt: v.completedAt || null,
+            deployStatus: v.deployStatus || null,
           };
         }
         let bestMatch = null;
@@ -1436,6 +1447,9 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                       <i className="fas fa-flask" />
                       <span><strong>Staging Mode</strong> — Forms loaded from <code style={{ fontFamily: 'var(--mono)' }}>forms_staging</code></span>
                     </div>
+                  )}
+                  {activeForm.firebaseKey === 'autopsy' && (
+                    <AuditStatusChip record={caseInfo?.entry} showReason style={{ marginTop: 10 }} />
                   )}
                 </div>
                 <div className="doc-body">
@@ -2094,6 +2108,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                 <button onClick={() => setShowCaseInfo(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 16 }} title="Close">✕</button>
               </div>
               <div style={{ padding: '6px 16px 12px', display: 'flex', flexDirection: 'column' }}>
+                <AuditStatusChip record={w} showReason style={{ margin: '8px 0 4px' }} />
                 {rows.map(([label, value]) => (
                   <div key={label} style={{ display: 'flex', gap: 10, padding: '7px 0', borderBottom: '1px solid var(--border)', fontSize: 12.5 }}>
                     <div style={{ width: 110, flexShrink: 0, color: 'var(--text-muted)', fontWeight: 600 }}>{label}</div>
