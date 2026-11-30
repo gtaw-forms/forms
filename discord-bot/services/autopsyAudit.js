@@ -74,9 +74,9 @@ export function auditChannelId(mode = auditMode()) {
     return mode === 'shadow' ? shadow : live;
 }
 
-/** Supervisor role used for the per-body embed ping. */
+/** Autopsy auditor role used for the per-body embed ping. */
 export function auditRoleId() {
-    return String(process.env.PHMC_SUPERVISOR_ROLE_ID || '860257102324301864').trim();
+    return String(process.env.AUTOPSY_AUDIT_ROLE_ID || '1478871468141052077').trim();
 }
 
 /** Normalise a stored state; anything unrecognised becomes ''. */

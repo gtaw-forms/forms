@@ -9,7 +9,7 @@
  */
 
 import { MessageFlags } from 'discord.js';
-import { isSupervisorUp } from './permissions.js';
+import { isAutopsyAuditor } from './permissions.js';
 import { state } from './deployState.js';
 import {
     AUDIT_ACTIONS,
@@ -307,8 +307,8 @@ export async function handleAuditButton(interaction) {
         await ephemeral(interaction, 'This decision must be made in the audit channel.');
         return true;
     }
-    if (!isSupervisorUp(interaction)) {
-        await ephemeral(interaction, 'Only Supervisors and up can audit autopsy reports.');
+    if (!isAutopsyAuditor(interaction)) {
+        await ephemeral(interaction, 'Only autopsy auditors can decide these reports.');
         return true;
     }
 
@@ -354,8 +354,8 @@ export async function handleAuditButton(interaction) {
 export async function handleAuditModal(interaction) {
     const parsed = parseAuditCustomId(interaction.customId);
     if (!parsed || (parsed.kind !== 'modal-single' && parsed.kind !== 'modal-body')) return false;
-    if (!isSupervisorUp(interaction)) {
-        await ephemeral(interaction, 'Only Supervisors and up can audit autopsy reports.');
+    if (!isAutopsyAuditor(interaction)) {
+        await ephemeral(interaction, 'Only autopsy auditors can decide these reports.');
         return true;
     }
 

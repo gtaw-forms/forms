@@ -1471,6 +1471,8 @@ export async function releaseAutopsyDistribution({ db, requestTopicId, caseIdx =
             skipDrdb,
         });
 
+        const auditScope = idx != null ? `cases/${idx}/audit` : 'audit';
+        await rootRef.child(auditScope).update({ releasedAt: new Date().toISOString() }).catch(() => {});
         await claimRef.update({ status: 'released', endedAt: Date.now(), caseIdx: idx }).catch(() => {});
         console.log(`[AUDIT] released ${requestTopicId}${idx != null ? ` body ${idx}` : ''} (${scope})`);
         return { released: true, caseIdx: idx };
