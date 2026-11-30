@@ -31,7 +31,7 @@
  * No webhook URLs in source — destinations come from env / channel map only.
  */
 
-import { MessageFlags, ModalBuilder, LabelBuilder, RadioGroupBuilder, TextDisplayBuilder } from 'discord.js';
+import { MessageFlags, ModalBuilder, LabelBuilder, RadioGroupBuilder, TextDisplayBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
 import { readFileSync, statSync } from 'fs';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -47,11 +47,14 @@ export const SINGLE_V2_INFO_SLOT = 'info';
 export const SINGLE_V2_REASSIGN_SLOT = 'reassign';
 export const SINGLE_V2_CANCEL_SLOT = 'cancel';
 export const SINGLE_V2_REASSIGN_MODAL_PREFIX = 'singlev2_reasmodal_';
+export const SINGLE_V2_DUPLICATE_SLOT = 'duplicate';
+export const SINGLE_V2_DUPLICATE_MODAL_PREFIX = 'singlev2_dupmodal_';
 export const SINGLE_V2_STAGING_CHANNEL_ID = '1538008459445010502';
 export const SINGLE_V2_FORMS_URL = 'https://gtaw-forms.github.io/forms/';
 
 const ACCENT_CYAN = 0x00bcd4;
 const ACCENT_GREEN = 0x2ecc71;
+const ACCENT_RED = 0xe74c3c;
 
 let singleV2Counter = 0;
 /** Map<panelId, snapshot> — snapshot holds everything the Info/Reassign handlers need. */
@@ -260,6 +263,7 @@ export function buildSinglePanelV2Payload(panelId, data = {}, { discordId, noPin
             type: 1,
             components: [
                 { type: 2, style: 1, label: 'Reassign (Supervisors)', custom_id: `${SINGLE_V2_PREFIX}${panelId}_${SINGLE_V2_REASSIGN_SLOT}` },
+                { type: 2, style: 4, label: 'Duplicate (Supervisors)', custom_id: `${SINGLE_V2_PREFIX}${panelId}_${SINGLE_V2_DUPLICATE_SLOT}` },
                 ...links,
             ],
         },
@@ -633,6 +637,102 @@ export async function completeSinglePanel(db, client, { requestTopicId, caseIdx 
     }
 }
 
+// ── Duplicate-mark collapse (pure builder + effectful flip) ──
+
+/**
+ * Build the basic DUPLICATE summary that replaces the assignment panel once
+ * a supervisor marks the request as a duplicate:
+ *   "This request was marked as DUPLICATE: BodyName, BodyName"
+ *   "Medical Examiners: ... · Marked by XYZ"
+ * No interactive buttons remain — nothing left to press for. Links to the
+ * case thread / duplicate notice stay for context.
+ */
+export function buildSingleDuplicatePayload({ caseNumber, bodies = [], mes = [], markedBy, duplicateOf, note, caseUrl, threadUrl } = {}) {
+    const head = `# Marked as DUPLICATE${caseNumber ? ` — Case #${caseNumber}` : ''}\n` +
+        `This request was marked as DUPLICATE: ${(bodies || []).length ? bodies.join(', ') : 'Unknown'}` +
+        `${(mes || []).length ? `\nMedical Examiners: ${mes.join(', ')}` : ''}` +
+        `\nMarked by ${markedBy || 'Supervisor'} · Duplicate of: ${duplicateOf || '?'}` +
+        (note ? `\nNote: ${truncate(String(note), 300)}` : '');
+    const components = [
+        { type: 17, accent_color: ACCENT_RED, components: [td(truncate(head, 3500))] },
+    ];
+    const links = [];
+    if (threadUrl) links.push({ type: 2, style: 5, label: 'Duplicate Notice', url: threadUrl });
+    if (caseUrl) links.push({ type: 2, style: 5, label: 'Case File', url: caseUrl });
+    links.push({ type: 2, style: 5, label: 'PHMC Forms', url: SINGLE_V2_FORMS_URL });
+    components.push({ type: 1, components: links });
+    return {
+        flags: MessageFlags.IsComponentsV2,
+        components,
+        metrics: {
+            textChars: measureV2Text(components),
+            componentCount: countV2Components(components),
+            topLevel: components.length,
+        },
+    };
+}
+
+/**
+ * Flip a posted single panel to its DUPLICATE summary. Reads the stored
+ * panel ref (or uses the passed message) and edits in place. Best-effort —
+ * never throws; returns { flipped } for caller logs.
+ * @param {object|null} db — Firebase database
+ * @param {object|null} client — discord.js Client (falls back to registered)
+ * @param {object} [opts] — { requestTopicId, caseIdx, result (performMarkDuplicate), message }
+ */
+export async function collapseSinglePanelToDuplicate(db, client, { requestTopicId, caseIdx = null, result = {}, message = null } = {}) {
+    try {
+        const idx = (caseIdx === null || caseIdx === undefined) ? null : caseIdx;
+        let target = (message && typeof message.edit === 'function') ? message : null;
+        let panelId = null;
+        if (!target) {
+            if (!db || !requestTopicId) return { flipped: false, reason: 'no-message-or-db' };
+            const nodePath = idx === null
+                ? `autopsy-requested/${requestTopicId}/singlePanel`
+                : `autopsy-requested/${requestTopicId}/cases/${idx}/singlePanel`;
+            const ref = (await db.ref(nodePath).once('value')).val() || null;
+            if (!ref || !ref.panelId || !ref.channelId || !ref.messageId) {
+                return { flipped: false, reason: 'no-panel-ref' };
+            }
+            panelId = ref.panelId;
+            const botClient = client || _discordClient;
+            if (!botClient) return { flipped: false, reason: 'no-client' };
+            const channel = await botClient.channels.fetch(ref.channelId).catch(() => null);
+            if (!channel || typeof channel.messages?.fetch !== 'function') return { flipped: false, reason: 'channel-not-sendable' };
+            target = await channel.messages.fetch(ref.messageId).catch(() => null);
+        }
+        if (!target || typeof target.edit !== 'function') {
+            if (panelId) await cleanupSinglePanelRecords(panelId, requestTopicId, idx).catch(() => {});
+            return { flipped: false, reason: 'message-gone' };
+        }
+        const bodies = (result.bodies || []).map((b) => (b.ooc ? `${b.name} ((${b.ooc}))` : b.name));
+        const { flags, components, metrics } = buildSingleDuplicatePayload({
+            caseNumber: result.caseNumber,
+            bodies,
+            mes: result.mes || [],
+            markedBy: result.markedBy,
+            duplicateOf: result.duplicateOf,
+            note: result.note,
+            caseUrl: result.caseUrl,
+            threadUrl: result.threadUrl,
+        });
+        if (metrics.textChars > V2_TEXT_BUDGET || metrics.componentCount > V2_COMPONENT_BUDGET || metrics.topLevel > 10) {
+            return { flipped: false, reason: 'over-budget' };
+        }
+        await target.edit({ flags, components });
+        try {
+            const memHit = [...pendingSingleV2Panels.entries()].find(([, p]) => p && p.messageId === target.id);
+            if (memHit) pendingSingleV2Panels.delete(memHit[0]);
+        } catch { /* in-memory cleanup best-effort */ }
+        if (panelId) await cleanupSinglePanelRecords(panelId, requestTopicId, idx).catch(() => {});
+        console.log(`[SINGLE-V2] Panel collapsed to DUPLICATE for #${requestTopicId}${idx !== null ? `/${idx}` : ''} (dup of ${result.duplicateOf || '?'})`);
+        return { flipped: true };
+    } catch (err) {
+        console.warn(`[SINGLE-V2] Duplicate collapse failed for #${requestTopicId}: ${err.message}`);
+        return { flipped: false, reason: err.message };
+    }
+}
+
 // ── Interactions ──
 
 function disableV2Components(components) {
@@ -985,6 +1085,10 @@ export async function handleSinglePanelV2Button(interaction) {
         return await openSingleReassignModal(interaction, panelId, pending);
     }
 
+    if (slot === SINGLE_V2_DUPLICATE_SLOT) {
+        return await openSingleDuplicateModal(interaction, panelId, pending);
+    }
+
     try {
         await interaction.reply({ content: 'Selection not found on this panel.', flags: MessageFlags.Ephemeral });
     } catch { /* [OK] stale-selection notice ignored: interaction token already expired or double-acked */ }
@@ -1147,5 +1251,145 @@ export async function handleSinglePanelV2ReassignModal(interaction) {
             await interaction.editReply({ content: `Reassigned **${res.decedentName}** from **${res.currentAssigned}** to **${res.newME}**.` });
         }
     } catch (err) { console.warn(`[WARN] Panel ${panelId}: reassign executed but confirmation editReply failed: ${err.message}`); }
+    return true;
+}
+
+/**
+ * Supervisor-gated Duplicate modal for a single panel. The modal states
+ * exactly what marking does (thread notice + assignment clear + skip +
+ * panel collapse) before the supervisor confirms with the original case(s).
+ */
+export async function openSingleDuplicateModal(interaction, panelId, pending) {
+    const { isSupervisorUp } = await import('./permissions.js');
+    if (!isSupervisorUp(interaction)) {
+        try {
+            await interaction.reply({ content: 'Only Supervisors and up can mark duplicates.', flags: MessageFlags.Ephemeral });
+        } catch { /* [OK] supervisor-gate notice ignored: interaction token already expired or double-acked */ }
+        return true;
+    }
+    if (!pending.requestTopicId) {
+        try {
+            await interaction.reply({ content: 'This panel is not linked to a live case — mark via /mark-duplicate.', flags: MessageFlags.Ephemeral });
+        } catch { /* [OK] unlinked-panel notice ignored: interaction token already expired or double-acked */ }
+        return true;
+    }
+    const snap = pending.snapshot || {};
+    const who = `${snap.decedent || 'Unknown'}` + (snap.ooc ? ` ((${snap.ooc}))` : '');
+    try {
+        const modal = new ModalBuilder()
+            .setCustomId(`${SINGLE_V2_DUPLICATE_MODAL_PREFIX}${panelId}`)
+            .setTitle('Mark as duplicate');
+        modal.addTextDisplayComponents(
+            new TextDisplayBuilder().setContent(
+                `Marking **${who}** as a DUPLICATE will:\n` +
+                `• Post a DUPLICATE notice to the case thread\n` +
+                `• Clear the ME assignment (rotation freed)\n` +
+                `• Mark the request skipped (drops from outstanding)\n` +
+                `• Collapse this panel to a DUPLICATE record\n` +
+                `The original case(s) stand as the record of truth.`
+            )
+        );
+        modal.addLabelComponents(
+            new LabelBuilder()
+                .setLabel('Duplicate of (original case numbers)')
+                .setDescription('e.g. Case #559 + #560 — already completed 17 Nov')
+                .setTextInputComponent(
+                    new TextInputBuilder()
+                        .setCustomId('duplicate_of')
+                        .setRequired(true)
+                        .setStyle(TextInputStyle.Short)
+                        .setPlaceholder('Case #559 + #560')
+                        .setMaxLength(200)
+                ),
+            new LabelBuilder()
+                .setLabel('Note (optional, posted to the thread)')
+                .setTextInputComponent(
+                    new TextInputBuilder()
+                        .setCustomId('dup_note')
+                        .setRequired(false)
+                        .setStyle(TextInputStyle.Paragraph)
+                        .setPlaceholder('Same decedents, same DOD/location…')
+                        .setMaxLength(500)
+                )
+        );
+        await interaction.showModal(modal);
+    } catch (err) {
+        console.warn(`[SINGLE-V2] Panel ${panelId}: duplicate modal failed: ${err.message}`);
+        try {
+            await interaction.reply({ content: 'Could not open the duplicate form — use /mark-duplicate instead.', flags: MessageFlags.Ephemeral });
+        } catch { /* [OK] modal-failure fallback ignored: showModal already failed, interaction likely expired */ }
+    }
+    return true;
+}
+
+/**
+ * Handle the single-panel duplicate modal submit
+ * (singlev2_dupmodal_<panelId>). Supervisor re-checked; executes the shared
+ * performMarkDuplicate core (deferred first), collapses the panel in place,
+ * confirms ephemerally.
+ */
+export async function handleSinglePanelV2DuplicateModal(interaction) {
+    if (!interaction || typeof interaction.isModalSubmit !== 'function' || !interaction.isModalSubmit()) return false;
+    const customId = String(interaction.customId || '');
+    if (!customId.startsWith(SINGLE_V2_DUPLICATE_MODAL_PREFIX)) return false;
+    const { isSupervisorUp } = await import('./permissions.js');
+    if (!isSupervisorUp(interaction)) {
+        try {
+            await interaction.reply({ content: 'Only Supervisors and up can mark duplicates.', flags: MessageFlags.Ephemeral });
+        } catch { /* [OK] modal-submit gate notice ignored: interaction token already expired or double-acked */ }
+        return true;
+    }
+    const panelId = customId.slice(SINGLE_V2_DUPLICATE_MODAL_PREFIX.length);
+    let duplicateOf = '';
+    let note = '';
+    try {
+        duplicateOf = String(interaction.fields?.getTextInputValue?.('duplicate_of') || '').trim();
+        note = String(interaction.fields?.getTextInputValue?.('dup_note') || '').trim();
+    } catch {
+        duplicateOf = '';
+    }
+    const pending = pendingSingleV2Panels.get(panelId);
+    if (!pending || !pending.requestTopicId || !duplicateOf) {
+        try {
+            await interaction.reply({ content: (!duplicateOf ? 'Name the original case(s) first.' : 'Duplicate expired — start again from the panel.'), flags: MessageFlags.Ephemeral });
+        } catch { /* [OK] missing-input notice ignored: interaction token already expired or double-acked */ }
+        return true;
+    }
+    try {
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    } catch { /* [OK] defer ignored: already deferred or acked */ }
+    const db = await singleV2Db();
+    if (!db) {
+        try {
+            await interaction.editReply({ content: 'Firebase not ready — try again in a moment.' });
+        } catch { /* [OK] db-not-ready notice ignored */ }
+        return true;
+    }
+    const { performMarkDuplicate } = await import('./markDuplicate.js');
+    const markedBy = interaction.user?.tag || interaction.user?.username || 'Supervisor';
+    const res = await performMarkDuplicate({
+        db, topicId: pending.requestTopicId, duplicateOf, note, markedBy,
+    });
+    if (res.ok) {
+        const flip = await collapseSinglePanelToDuplicate(db, interaction.client, {
+            requestTopicId: pending.requestTopicId,
+            caseIdx: pending.caseIdx,
+            result: res,
+            message: interaction.message || null,
+        });
+        console.log(`[SINGLE-V2] Panel ${panelId} duplicate-marked (dup of ${duplicateOf}); collapse: ${flip.flipped ? 'ok' : flip.reason}`);
+    }
+    try {
+        if (!res.ok) {
+            await interaction.editReply({ content: `Duplicate marking failed: ${res.error || 'unknown error'}` });
+        } else {
+            const names = res.bodies.map((b) => (b.ooc ? `${b.name} ((${b.ooc}))` : b.name)).join(', ');
+            await interaction.editReply({
+                content: `Marked as DUPLICATE: **${names}** (dup of ${duplicateOf}).` +
+                    (res.threadOk ? '' : ' (thread notice failed — check the case thread manually)') +
+                    ' Panel collapsing…',
+            });
+        }
+    } catch (err) { console.warn(`[WARN] Panel ${panelId}: duplicate executed but confirmation editReply failed: ${err.message}`); }
     return true;
 }

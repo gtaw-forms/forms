@@ -81,6 +81,11 @@ export async function createPrivateCase({
     // Rotation decides live (any preview was advisory only).
     const assignedName = await selectME(db, topicId, caseNum);
     const assignedTitle = buildPrivateCaseTitle({ caseNum, name, oocName, assignedTo: assignedName || '' });
+    // Mirrors what autopsyRequestMonitor records when IT posts an assignment
+    // reply. Without this the monitor's retryFailedAssignmentReplies sweep sees
+    // an assigned private case with no status and posts the reply a SECOND time
+    // (duplicate "You have been assigned" in the f=266 thread).
+    let assignmentReplyStatus = null;
     if (assignedName) {
         try {
             await client.editTopicTitle(topicId, PRIVATE_CASE_MGMT_FORUM_ID, assignedTitle, { baseUrl: PHMC_BASE });
@@ -88,10 +93,19 @@ export async function createPrivateCase({
         try {
             const memberList = await client.getGroupMembers(50, { baseUrl: PHMC_BASE, exclude: ['PHMC Forms Bot'] });
             const uid = memberList.find((m) => m.name.toLowerCase() === assignedName.toLowerCase())?.userId || '0';
-            await client.replyToTopic(topicId, PRIVATE_CASE_MGMT_FORUM_ID,
+            const reply = await client.replyToTopic(topicId, PRIVATE_CASE_MGMT_FORUM_ID,
                 `[quote="${assignedName}" user_id=${uid}]\n[/quote]\n\n[b]${assignedName}[/b] - You have been assigned this autopsy case file.`,
                 { dryRun: false, baseUrl: PHMC_BASE });
-        } catch (e) { console.warn(`[PRIVATE-CASE] Assignment reply failed #${caseNum}: ${e.message}`); }
+            if (reply && reply.ok === false) {
+                assignmentReplyStatus = 'failed';
+                console.warn(`[PRIVATE-CASE] Assignment reply failed #${caseNum}: ${reply.reason || 'not ok'}`);
+            } else {
+                assignmentReplyStatus = 'completed';
+            }
+        } catch (e) {
+            assignmentReplyStatus = 'failed';
+            console.warn(`[PRIVATE-CASE] Assignment reply failed #${caseNum}: ${e.message}`);
+        }
     }
 
     const entry = {
@@ -107,6 +121,9 @@ export async function createPrivateCase({
         detectedAt: new Date().toISOString(),
         wasMatch: true,
         assignedTo: assignedName || null,
+        // Only set when an ME was actually assigned; the monitor's assignment
+        // retry sweep keys on this (missing status ⇒ it would repost the reply).
+        ...(assignedName ? { assignmentReplyStatus: assignmentReplyStatus || 'failed' } : {}),
         isPrivate: true,
         source,
         ...entryExtras,

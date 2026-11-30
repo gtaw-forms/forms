@@ -1,0 +1,142 @@
+/**
+ * Autopsy audit state model.
+ *
+ * The gate is only as good as its state transitions, so these helpers are
+ * locked: per-body status, the collection rollup that decides when release is
+ * automatic, and the custom-id round trip that keeps a stale panel from
+ * deciding a later round.
+ */
+import { describe, it, expect } from 'vitest';
+import {
+    bodyAuditStatus,
+    collectionAudit,
+    normalizeAuditState,
+    buildAuditCustomId,
+    buildAuditModalCustomId,
+    parseAuditCustomId,
+} from '../discord-bot/services/autopsyAudit.js';
+
+describe('bodyAuditStatus', () => {
+    it('is outstanding before the ME saves', () => {
+        expect(bodyAuditStatus({})).toBe('outstanding');
+        expect(bodyAuditStatus({ completedAt: null })).toBe('outstanding');
+    });
+
+    it('is pending once saved with no decision', () => {
+        expect(bodyAuditStatus({ completedAt: '2026-11-30T00:00:00Z' })).toBe('pending');
+    });
+
+    it('is approved from auditState or approvedAt', () => {
+        expect(bodyAuditStatus({ completedAt: 'x', auditState: 'approved' })).toBe('approved');
+        expect(bodyAuditStatus({ completedAt: 'x', approvedAt: 'x' })).toBe('approved');
+        expect(bodyAuditStatus({ completedAt: 'x', audit: { state: 'approved' } })).toBe('approved');
+    });
+
+    it('keeps changes and rejection distinct', () => {
+        expect(bodyAuditStatus({ completedAt: 'x', auditState: 'changes_requested' })).toBe('changes_requested');
+        expect(bodyAuditStatus({ completedAt: 'x', auditState: 'rejected' })).toBe('rejected');
+        expect(bodyAuditStatus({ completedAt: 'x', auditState: 'cancelled' })).toBe('cancelled');
+    });
+
+    it('does not trust an unknown state', () => {
+        expect(normalizeAuditState('APPROVED')).toBe('approved');
+        expect(normalizeAuditState('nonsense')).toBe('');
+    });
+});
+
+describe('collectionAudit', () => {
+    const six = {
+        0: { completedAt: 'x', auditState: 'approved' },
+        1: { completedAt: 'x', approvedAt: 'x' },
+        2: { completedAt: 'x' },
+        3: { completedAt: 'x' },
+        4: { completedAt: 'x', auditState: 'changes_requested' },
+        5: {},
+    };
+
+    it('rolls up every body state', () => {
+        const r = collectionAudit(six);
+        expect(r.total).toBe(6);
+        expect(r.approved).toBe(2);
+        expect(r.pending).toBe(2);
+        expect(r.changes_requested).toBe(1);
+        expect(r.outstanding).toBe(1);
+        expect(r.blocked).toBe(3);
+        expect(r.allSubmitted).toBe(false);
+        expect(r.allApproved).toBe(false);
+        expect(r.allResolved).toBe(false);
+    });
+
+    it('lets a cancelled body be excluded from release', () => {
+        const r = collectionAudit({
+            0: { completedAt: 'x', auditState: 'approved' },
+            1: { completedAt: 'x', auditState: 'cancelled' },
+        });
+        expect(r.total).toBe(2);
+        expect(r.approved).toBe(1);
+        expect(r.cancelled).toBe(1);
+        expect(r.allApproved).toBe(false);
+        expect(r.allResolved).toBe(true);
+        expect(r.blocked).toBe(0);
+    });
+
+    it('does not resolve with zero approved bodies', () => {
+        const r = collectionAudit({ 0: { completedAt: 'x', auditState: 'cancelled' } });
+        expect(r.allResolved).toBe(false);
+    });
+
+    it('is allApproved only when every body is approved', () => {
+        const r = collectionAudit({
+            0: { completedAt: 'x', auditState: 'approved' },
+            1: { completedAt: 'x', auditState: 'approved' },
+            2: { completedAt: 'x', auditState: 'approved' },
+        });
+        expect(r.allSubmitted).toBe(true);
+        expect(r.allApproved).toBe(true);
+        expect(r.blocked).toBe(0);
+    });
+
+    it('is never allApproved for an empty collection', () => {
+        const r = collectionAudit({});
+        expect(r.total).toBe(0);
+        expect(r.allSubmitted).toBe(false);
+        expect(r.allApproved).toBe(false);
+    });
+
+    it('ignores non-numeric keys', () => {
+        const r = collectionAudit({ _meta: { completedAt: 'x' }, 0: { completedAt: 'x' } });
+        expect(r.total).toBe(1);
+        expect(r.pending).toBe(1);
+    });
+});
+
+describe('audit custom ids', () => {
+    it('round-trips a single-case decision', () => {
+        const id = buildAuditCustomId({ kind: 'single', topicId: '10519', round: 1, action: 'approve' });
+        expect(id).toBe('audit_s_10519_1_approve');
+        expect(parseAuditCustomId(id)).toEqual({
+            kind: 'single', topicId: '10519', caseIdx: null, round: 1, action: 'approve',
+        });
+    });
+
+    it('round-trips a mass body decision', () => {
+        const id = buildAuditCustomId({ kind: 'body', topicId: '10501', caseIdx: 2, round: 3, action: 'changes' });
+        expect(id).toBe('audit_b_10501_2_3_changes');
+        expect(parseAuditCustomId(id)).toEqual({
+            kind: 'body', topicId: '10501', caseIdx: 2, round: 3, action: 'changes',
+        });
+    });
+
+    it('round-trips a modal submit', () => {
+        const single = buildAuditModalCustomId({ kind: 'single', topicId: '10519', round: 2, action: 'reject' });
+        const body = buildAuditModalCustomId({ kind: 'body', topicId: '10501', caseIdx: 1, round: 2, action: 'changes' });
+        expect(parseAuditCustomId(single)).toMatchObject({ kind: 'modal-single', topicId: '10519', round: 2, action: 'reject' });
+        expect(parseAuditCustomId(body)).toMatchObject({ kind: 'modal-body', topicId: '10501', caseIdx: 1, round: 2, action: 'changes' });
+    });
+
+    it('rejects unrelated and malformed ids', () => {
+        expect(parseAuditCustomId('audit_poc_approve')).toBeNull();
+        expect(parseAuditCustomId('audit_s_10519_1_approve_extra')).toBeNull();
+        expect(parseAuditCustomId('')).toBeNull();
+    });
+});

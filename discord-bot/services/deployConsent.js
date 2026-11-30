@@ -9,6 +9,11 @@ import { logFnCall, sendWebhook } from './deployLogger.js';
 
 const CONSENT_PATH = 'user-consent';
 
+// Forms the bot must always see. Autopsy drives the assignment/audit workflow,
+// so a stored opt-out (stale from an older build, or written directly) must not
+// stop the deploy. The web save path forces the same set.
+const FORCED_CONSENT_FORMS = new Set(['autopsy']);
+
 /**
  * Check whether a user has consented to auto-deploy for a specific form type.
  * Uses Firebase `user-consent/<uid>/<formId>` set by the web app's consent modal.
@@ -20,6 +25,10 @@ const CONSENT_PATH = 'user-consent';
  */
 export async function checkUserConsent(db, authorId, formId) {
     logFnCall('deployConsent', 'checkUserConsent', 'Checking deploy consent', { authorId, formId });
+    if (FORCED_CONSENT_FORMS.has(formId)) {
+        console.log(`[AUTO] Consent forced for ${formId} — stored preference ignored`);
+        return true;
+    }
     try {
         const snap = await db.ref(`${CONSENT_PATH}/${authorId}/${formId}`).once('value');
         const val = snap.val();
@@ -35,6 +44,10 @@ export async function checkUserConsent(db, authorId, formId) {
  * Marks it in Firebase and sends a notification webhook.
  */
 export async function skipDueToConsent(db, authorId, reportKey, formId, label) {
+    if (FORCED_CONSENT_FORMS.has(formId)) {
+        console.warn(`[AUTO] Refusing to mark forced form ${formId} as consent-skipped (${label})`);
+        return;
+    }
     logFnCall('deployConsent', 'skipDueToConsent', 'Skipping report due to consent', { authorId, formId });
     console.log(`[AUTO] ${label} user has not consented to ${formId}`);
     try {

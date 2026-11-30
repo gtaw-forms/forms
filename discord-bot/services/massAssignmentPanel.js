@@ -46,7 +46,7 @@ import { getChannelId, channelSendEnabled } from './phmcChannels.js';
 import { sendToChannel } from './logChannel.js';
 import firebase from './firebase.js';
 import { readChild, writeChild, removeChild } from './vpsState.js';
-import { normalizeDeathType } from './outstandingAutopsies.js';
+import { normalizeDeathType, TERMINAL_STATES } from './outstandingAutopsies.js';
 
 // ── Auto-refresh watcher ──
 // Watches autopsy-requested for changes on mass collections that have a live
@@ -72,6 +72,8 @@ export function startMassPanelWatcher(client) {
             try {
                 const v = snap.val() || {};
                 if (v.isMassSingleThread !== true || !v.massPanel?.panelId) return;
+                // Terminal entries never rebuild — collapsed/retired on purpose.
+                if (TERMINAL_STATES.has(String(v.caseState || '').toLowerCase())) return;
                 const key = snap.key;
                 if (watcherTimers.has(key)) clearTimeout(watcherTimers.get(key));
                 watcherTimers.set(key, setTimeout(async () => {
@@ -99,6 +101,9 @@ export const MASS_PANEL_PREFIX = 'mass_';
 export const MASS_PANEL_MAX_ME_BUTTONS = 24;
 export const MASS_PANEL_CANCEL_SLOT = 'cancel';
 export const MASS_PANEL_BACK_SLOT = 'back';
+export const MASS_PANEL_DUPLICATE_SLOT = 'duplicate';
+export const MASS_PANEL_DUPCONFIRM_SLOT = 'dupconfirm';
+export const MASS_PANEL_DUPLICATE_MODAL_PREFIX = 'mass_dupmodal_';
 // ME-button cap when the link row is present: 4 rows of ME/Cancel buttons +
 // 1 link row = Discord's 5-row limit. The rest fall into the overflow note.
 export const MASS_PANEL_MAX_ME_BUTTONS_WITH_LINKS = 19;
@@ -204,8 +209,11 @@ export function normalizePanelAssignment(a = {}) {
     const caseTitle = cleanStr(a.caseTitle || a.title);
     const morgue = (a.morgue && typeof a.morgue === 'object') ? a.morgue : null;
     const completed = a.completedAt ? true : a.completed === true;
+    const auditRaw = String(a.auditState || (a.audit && a.audit.state) || '').toLowerCase();
+    const approved = a.approved === true || !!a.approvedAt || auditRaw === 'approved';
+    const auditState = auditRaw || (approved ? 'approved' : (completed ? 'pending' : 'outstanding'));
     const deadlineUnix = (typeof a.deadlineUnix === 'number' && Number.isFinite(a.deadlineUnix)) ? a.deadlineUnix : null;
-    return { me, name, ooc, sex, dod, dateOfDeath, timeOfDeath, deathType, synopsis, location, caseUrl, loadUrl, caseNumber, caseTitle, morgue, completed, deadlineUnix };
+    return { me, name, ooc, sex, dod, dateOfDeath, timeOfDeath, deathType, synopsis, location, caseUrl, loadUrl, caseNumber, caseTitle, morgue, completed, auditState, approved, deadlineUnix };
 }
 
 /**
@@ -270,12 +278,18 @@ export function formatMorgueLine(morgue) {
 
 function bodyShortLine(b) {
     const who = `**${b.name || 'Unknown'}**` + (b.ooc ? ` ((${b.ooc}))` : '');
+    const auditState = String(b.auditState || '').toLowerCase();
+    const stateLabel = auditState === 'cancelled'
+        ? 'CANCELLED'
+        : ((auditState === 'changes_requested' || b.changesRequested === true)
+            ? 'CHANGES NEEDED'
+            : ((b.approved === true || auditState === 'approved') ? 'APPROVED' : (b.completed ? 'PENDING AUDIT' : 'OUTSTANDING')));
     const tags = [
         b.deathType ? b.deathType : '',
         b.morgue && b.morgue.found
             ? (b.morgue.exactName ? 'morgue: exact' : 'morgue: possible')
             : (b.morgue && b.morgue.found === false ? 'morgue: none' : ''),
-        b.completed ? 'COMPLETED' : 'OUTSTANDING',
+        stateLabel,
     ].filter(Boolean).join(' · ');
     return tags ? `${who} — ${tags}` : who;
 }
@@ -397,12 +411,13 @@ export function buildMassPanelComponents(panelId, meNames, { caseUrl } = {}) {
         }
     }
     const cancel = { type: 2, style: 2, label: 'Cancel', custom_id: `${MASS_PANEL_PREFIX}${panelId}_${MASS_PANEL_CANCEL_SLOT}` };
-    if (current.length > 0 && current.length < 5) {
-        current.push(cancel);
+    const duplicate = { type: 2, style: 4, label: 'Duplicate', custom_id: `${MASS_PANEL_PREFIX}${panelId}_${MASS_PANEL_DUPLICATE_SLOT}` };
+    if (current.length > 0 && current.length < 4) {
+        current.push(cancel, duplicate);
         rows.push({ type: 1, components: current });
     } else {
-        if (current.length === 5) rows.push({ type: 1, components: current });
-        rows.push({ type: 1, components: [cancel] });
+        if (current.length >= 4) rows.push({ type: 1, components: current });
+        rows.push({ type: 1, components: [cancel, duplicate] });
     }
     rows.push(buildLinkRow(caseUrl));
     return rows;
@@ -447,10 +462,16 @@ export function buildSliceComponents(panelId, { caseUrl } = {}) {
 export function buildMeSliceText(group) {
     const lines = group.bodies.map((b, i) => {
         const who = `**${i + 1}. ${b.name || 'Unknown'}**` + (b.ooc ? ` ((${b.ooc}))` : '');
+        const auditState = String(b.auditState || '').toLowerCase();
+        const stateLabel = auditState === 'cancelled'
+            ? 'CANCELLED'
+            : ((auditState === 'changes_requested' || b.changesRequested === true)
+                ? 'CHANGES NEEDED'
+                : ((b.approved === true || auditState === 'approved') ? 'APPROVED' : (b.completed ? 'PENDING AUDIT' : 'OUTSTANDING')));
         const meta = [
             b.sex ? `Sex: ${b.sex}` : '',
             b.deathType ? `Type: ${b.deathType}` : '',
-            b.completed ? 'COMPLETED' : 'OUTSTANDING',
+            stateLabel,
         ].filter(Boolean).join(' | ');
         // Date + time split when both are known; combined DOD fallback.
         const when = (b.dateOfDeath || b.timeOfDeath)
@@ -775,6 +796,8 @@ export async function buildPanelAssignmentsFromEntry(db, entry) {
                 caseNum: entry.caseNum,
                 caseTitle: entry.caseTitle,
                 completed: !!c.completedAt,
+                auditState: c.auditState || (c.approvedAt ? 'approved' : (c.completedAt ? 'pending' : 'outstanding')),
+                approved: !!c.approvedAt || c.auditState === 'approved',
             });
         })
         .filter((a) => a && a.me);
@@ -796,6 +819,11 @@ export async function refreshMassPanel(db, client, requestTopicId) {
     try {
         if (!db || !requestTopicId) return { refreshed: false, reason: 'no-db-or-topic' };
         const entry = (await db.ref(`autopsy-requested/${requestTopicId}`).once('value')).val() || {};
+        // Never rebuild a terminal collection's panel — skipped/cancelled
+        // requests were collapsed or retired deliberately.
+        if (TERMINAL_STATES.has(String(entry.caseState || '').toLowerCase())) {
+            return { refreshed: false, reason: 'terminal' };
+        }
         const ref = entry.massPanel || null;
         if (!ref || !ref.panelId || !ref.channelId || !ref.messageId) {
             return { refreshed: false, reason: 'no-panel-ref' };
@@ -981,6 +1009,13 @@ export async function handleMassPanelButton(interaction) {
         return true;
     }
 
+    if (slot === MASS_PANEL_DUPLICATE_SLOT) {
+        return await openMassDuplicateModal(interaction, panelId, pending);
+    }
+    if (slot === MASS_PANEL_DUPCONFIRM_SLOT) {
+        return await openMassDuplicateForm(interaction, panelId);
+    }
+
     const meIdx = parseInt(slot, 10);
     const group = Number.isInteger(meIdx) ? pending.groups[meIdx] : null;
     if (!group) {
@@ -1019,4 +1054,237 @@ export async function handleMassPanelButton(interaction) {
         console.warn(`[MASS-PANEL] Slice update failed for ${panelId}/${group.me}: ${err.message}`);
     }
     return true;
+}
+
+// ── Duplicate marking (supervisor-gated, whole request) ──
+
+/**
+ * First tap on a legacy panel's Duplicate button: an ephemeral pop-up that
+ * states exactly what marking does, with a Continue button for the actual
+ * form. (Classic modals hold inputs only — no room for the explanation —
+ * so the explanation lives one step up, matching the V2 modal text block.)
+ */
+export async function openMassDuplicateModal(interaction, panelId, pending) {
+    const { isSupervisorUp } = await import('./permissions.js');
+    if (!isSupervisorUp(interaction)) {
+        try {
+            if (!interaction.replied && !interaction.deferred) {
+                await interaction.reply({ content: 'Only Supervisors and up can mark duplicates.', flags: MessageFlags.Ephemeral });
+            }
+        } catch { /* supervisor-gate notice best-effort */ }
+        return true;
+    }
+    const bodies = (pending?.groups || []).flatMap((g) => g.bodies || []);
+    const who = bodies.map((b) => `${b.name || 'Unknown'}` + (b.ooc ? ` ((${b.ooc}))` : '')).join(', ').slice(0, 300) || 'Unknown';
+    try {
+        await interaction.reply({
+            content: `Marking **${who}** as a DUPLICATE will:\n` +
+                `• Post a DUPLICATE notice to the case thread\n` +
+                `• Clear all ME assignments (rotation freed)\n` +
+                `• Mark the whole request skipped (drops from outstanding)\n` +
+                `• Collapse this panel to a DUPLICATE record\n` +
+                `The original case(s) stand as the record of truth.\n\n` +
+                `Press Continue and name the original case(s) to proceed.`,
+            flags: MessageFlags.Ephemeral,
+            components: [{
+                type: 1,
+                components: [{
+                    type: 2, style: 4, label: 'Continue — mark duplicate',
+                    custom_id: `${MASS_PANEL_PREFIX}${panelId}_${MASS_PANEL_DUPCONFIRM_SLOT}`,
+                }],
+            }],
+        });
+    } catch (err) {
+        console.warn(`[MASS-PANEL] Duplicate explainer failed for ${panelId}: ${err.message}`);
+    }
+    return true;
+}
+
+/**
+ * Second tap (Continue): the actual duplicate form — original case(s) plus
+ * an optional thread note.
+ */
+export async function openMassDuplicateForm(interaction, panelId) {
+    const { isSupervisorUp } = await import('./permissions.js');
+    if (!isSupervisorUp(interaction)) {
+        try {
+            await interaction.reply({ content: 'Only Supervisors and up can mark duplicates.', flags: MessageFlags.Ephemeral });
+        } catch { /* supervisor-gate notice best-effort */ }
+        return true;
+    }
+    try {
+        const { ModalBuilder, ActionRowBuilder, TextInputBuilder, TextInputStyle } = await import('discord.js');
+        const modal = new ModalBuilder()
+            .setCustomId(`${MASS_PANEL_DUPLICATE_MODAL_PREFIX}${panelId}`)
+            .setTitle('Mark request as duplicate');
+        const dupInput = new TextInputBuilder()
+            .setCustomId('duplicate_of')
+            .setLabel('Duplicate of (original cases)')
+            .setPlaceholder('Case #559 + #560 — already completed 17 Nov')
+            .setStyle(TextInputStyle.Short)
+            .setRequired(true)
+            .setMaxLength(200);
+        const noteInput = new TextInputBuilder()
+            .setCustomId('dup_note')
+            .setLabel('Note (optional, posted to the thread)')
+            .setPlaceholder('Same decedents, same DOD/location…')
+            .setStyle(TextInputStyle.Paragraph)
+            .setRequired(false)
+            .setMaxLength(500);
+        modal.addComponents(
+            new ActionRowBuilder().addComponents(dupInput),
+            new ActionRowBuilder().addComponents(noteInput),
+        );
+        // The what-this-does explanation went out with the Continue step
+        // above; the form itself only needs the original case(s) + note.
+        await interaction.showModal(modal);
+        console.log(`[MASS-PANEL] Panel ${panelId}: supervisor duplicate form opened`);
+    } catch (err) {
+        console.warn(`[MASS-PANEL] Duplicate modal failed for ${panelId}: ${err.message}`);
+        try {
+            if (!interaction.replied && !interaction.deferred) {
+                await interaction.reply({ content: 'Could not open the duplicate form — use /mark-duplicate instead.', flags: MessageFlags.Ephemeral });
+            }
+        } catch { /* modal-failure fallback best-effort */ }
+    }
+    return true;
+}
+
+/**
+ * Handle the legacy mass duplicate modal submit
+ * (mass_dupmodal_<panelId>). Supervisor re-checked; executes the shared
+ * performMarkDuplicate core (deferred first), collapses the source message
+ * to a DUPLICATE record, confirms ephemerally.
+ */
+export async function handleMassDuplicateModal(interaction) {
+    if (!interaction || typeof interaction.isModalSubmit !== 'function' || !interaction.isModalSubmit()) return false;
+    const customId = String(interaction.customId || '');
+    if (!customId.startsWith(MASS_PANEL_DUPLICATE_MODAL_PREFIX)) return false;
+    const { isSupervisorUp } = await import('./permissions.js');
+    if (!isSupervisorUp(interaction)) {
+        try {
+            await interaction.reply({ content: 'Only Supervisors and up can mark duplicates.', flags: MessageFlags.Ephemeral });
+        } catch { /* modal-submit gate notice best-effort */ }
+        return true;
+    }
+    const panelId = customId.slice(MASS_PANEL_DUPLICATE_MODAL_PREFIX.length);
+    let duplicateOf = '';
+    let note = '';
+    try {
+        duplicateOf = String(interaction.fields?.getTextInputValue?.('duplicate_of') || '').trim();
+        note = String(interaction.fields?.getTextInputValue?.('dup_note') || '').trim();
+    } catch {
+        duplicateOf = '';
+    }
+    const pending = pendingMassPanels.get(panelId);
+    const reg = readChild('massPanelById', panelId) || {};
+    const requestTopicId = pending?.requestTopicId || reg.requestTopicId || null;
+    if (!requestTopicId || !duplicateOf) {
+        try {
+            await interaction.reply({ content: (!duplicateOf ? 'Name the original case(s) first.' : 'Duplicate expired (panel unlinked) — use /mark-duplicate with the case number.'), flags: MessageFlags.Ephemeral });
+        } catch { /* missing-input notice best-effort */ }
+        return true;
+    }
+    try {
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    } catch { /* defer best-effort */ }
+    const db = await panelDb();
+    if (!db) {
+        try {
+            await interaction.editReply({ content: 'Firebase not ready — try again in a moment.' });
+        } catch { /* db-not-ready notice best-effort */ }
+        return true;
+    }
+    const { performMarkDuplicate } = await import('./markDuplicate.js');
+    const markedBy = interaction.user?.tag || interaction.user?.username || 'Supervisor';
+    const res = await performMarkDuplicate({ db, topicId: requestTopicId, duplicateOf, note, markedBy });
+    if (res.ok) {
+        const flip = await collapseLegacyMassPanelToDuplicate({ pending, requestTopicId, result: res, message: interaction.message || null });
+        console.log(`[MASS-PANEL] Panel ${panelId} duplicate-marked (dup of ${duplicateOf}); collapse: ${flip.collapsed ? 'ok' : flip.reason}`);
+    }
+    try {
+        if (!res.ok) {
+            await interaction.editReply({ content: `Duplicate marking failed: ${res.error || 'unknown error'}` });
+        } else {
+            const names = res.bodies.map((b) => (b.ooc ? `${b.name} ((${b.ooc}))` : b.name)).join(', ');
+            await interaction.editReply({
+                content: `Marked as DUPLICATE: **${names}** (dup of ${duplicateOf}).` +
+                    (res.threadOk ? '' : ' (thread notice failed — check the case thread manually)') +
+                    ' Panel collapsing…',
+            });
+        }
+    } catch (err) { console.warn(`[WARN] Panel ${panelId}: duplicate executed but confirmation editReply failed: ${err.message}`); }
+    return true;
+}
+
+/**
+ * Collapse a legacy mass panel by request topic id (for /mark-duplicate,
+ * where no live pending entry or source message exists). Reads the stored
+ * `massPanel` ref, edits the message to the DUPLICATE record, clears refs.
+ * Best-effort — never throws.
+ */
+export async function collapseLegacyMassPanelByTopic(db, client, { requestTopicId, result = {} } = {}) {
+    try {
+        if (!db || !requestTopicId) return { collapsed: false, reason: 'no-db-or-topic' };
+        const entry = ((await db.ref(`autopsy-requested/${requestTopicId}`).once('value')).val()) || {};
+        const ref = entry.massPanel || null;
+        if (!ref || !ref.panelId || !ref.channelId || !ref.messageId) {
+            return { collapsed: false, reason: 'no-panel-ref' };
+        }
+        const botClient = client || _discordClient;
+        if (!botClient) return { collapsed: false, reason: 'no-client' };
+        const channel = await botClient.channels.fetch(ref.channelId).catch(() => null);
+        const message = channel && typeof channel.messages?.fetch === 'function'
+            ? await channel.messages.fetch(ref.messageId).catch(() => null)
+            : null;
+        if (!message || typeof message.edit !== 'function') {
+            await cleanupPanelRecords(ref.panelId, requestTopicId).catch(() => {});
+            return { collapsed: false, reason: 'message-gone' };
+        }
+        const pending = pendingMassPanels.get(ref.panelId) || null;
+        return await collapseLegacyMassPanelToDuplicate({ pending, requestTopicId, result, message });
+    } catch (err) {
+        console.warn(`[MASS-PANEL] Duplicate collapse-by-topic failed for #${requestTopicId}: ${err.message}`);
+        return { collapsed: false, reason: err.message };
+    }
+}
+/**
+ * Collapse a legacy mass panel message to a basic DUPLICATE record:
+ *   "This request was marked as DUPLICATE: BodyName, BodyName"
+ *   "Medical Examiners: ... · Marked by XYZ"
+ * All buttons and assignment text are removed; case links stay for context.
+ * Best-effort — never throws.
+ */
+export async function collapseLegacyMassPanelToDuplicate({ pending, requestTopicId, result = {}, message = null } = {}) {
+    try {
+        const target = (message && typeof message.edit === 'function')
+            ? message
+            : (pending?.message && typeof pending.message.edit === 'function' ? pending.message : null);
+        const bodies = (result.bodies || []).map((b) => (b.ooc ? `${b.name} ((${b.ooc}))` : b.name));
+        const caseNum = result.caseNumber ? ` — Case #${result.caseNumber}` : '';
+        const embed = {
+            title: truncate(`Marked as DUPLICATE${caseNum}`, 256),
+            description: truncate(
+                `This request was marked as DUPLICATE: ${bodies.length ? bodies.join(', ') : 'Unknown'}\n` +
+                `${(result.mes || []).length ? `Medical Examiners: ${(result.mes || []).join(', ')}\n` : ''}` +
+                `Marked by ${result.markedBy || 'Supervisor'} · Duplicate of: ${result.duplicateOf || '?'}` +
+                (result.note ? `\nNote: ${result.note}` : '') +
+                (result.threadUrl ? `\n[Duplicate notice](<${result.threadUrl}>)` : '') +
+                (result.caseUrl ? ` · [Case thread](<${result.caseUrl}>)` : ''),
+                4096,
+            ),
+            color: 0xe74c3c,
+            timestamp: new Date().toISOString(),
+        };
+        if (!target) return { collapsed: false, reason: 'message-gone' };
+        await target.edit({ content: `Marked as DUPLICATE${caseNum}.`, embeds: [embed], components: [] });
+        const panelId = pending ? [...pendingMassPanels.entries()].find(([, p]) => p === pending)?.[0] : null;
+        if (panelId) pendingMassPanels.delete(panelId);
+        await cleanupPanelRecords(panelId, requestTopicId).catch(() => {});
+        console.log(`[MASS-PANEL] Panel collapsed to DUPLICATE for #${requestTopicId} (dup of ${result.duplicateOf || '?'})`);
+        return { collapsed: true };
+    } catch (err) {
+        console.warn(`[MASS-PANEL] Duplicate collapse failed for #${requestTopicId}: ${err.message}`);
+        return { collapsed: false, reason: err.message };
+    }
 }

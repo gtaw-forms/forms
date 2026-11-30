@@ -98,10 +98,17 @@ export function setMassPanelV2Client(client) {
  */
 function buildLiveMassV2(panelId, allGroups, discordByMe, { devReassign, compact } = {}) {
     const flat = allGroups.flatMap((g) => g.bodies || []);
+    // "Complete" means all bodies approved once the audit state exists; before
+    // the first decision the legacy completedAt meaning is preserved so
+    // existing panels do not suddenly read as incomplete.
+    const auditActive = flat.some((b) => b && (b.approved === true || b.auditState === 'approved' || b.auditState === 'changes_requested' || b.auditState === 'cancelled'));
+    const settled = (b) => !!b && (b.approved === true || b.auditState === 'approved' || b.auditState === 'cancelled');
     return buildMassPanelV2Payload(panelId, allGroups, discordByMe, {
         totalMeCount: allGroups.length,
         totalBodyCount: flat.length,
-        allDone: flat.length > 0 && flat.every((b) => b && b.completed),
+        allDone: flat.length > 0 && (auditActive
+            ? flat.every(settled)
+            : flat.every((b) => b && b.completed)),
         devReassign: devReassign === true,
         compact: compact === true,
     });
@@ -149,6 +156,15 @@ function morgueTag(morgue) {
     if (!morgue || typeof morgue !== 'object') return '';
     if (morgue.found) return morgue.exactName ? 'morgue: exact' : 'morgue: possible';
     return 'morgue: none';
+}
+
+function auditTag(b) {
+    const state = String(b?.auditState || '').toLowerCase();
+    if (state === 'cancelled') return 'CANCELLED';
+    if (state === 'changes_requested' || b?.changesRequested === true) return 'CHANGES NEEDED';
+    if (state === 'approved' || b?.approved === true) return 'APPROVED';
+    if (b?.completed) return 'PENDING AUDIT';
+    return 'OUTSTANDING';
 }
 
 /**
@@ -293,8 +309,15 @@ export function buildMassPanelV2Payload(panelId, groups, discordByMe, { noPing, 
 
     // Shared case data (single-thread mass = one case topic).
     const allBodies = shown.flatMap((g) => g.bodies || []);
-    const doneCount = allBodies.filter((b) => b && b.completed).length;
-    const openCount = allBodies.length - doneCount;
+    const approvedCount = allBodies.filter((b) => b && (b.approved === true || String(b.auditState || '').toLowerCase() === 'approved')).length;
+    const changesCount = allBodies.filter((b) => b && (String(b.auditState || '').toLowerCase() === 'changes_requested' || b.changesRequested === true)).length;
+    const cancelledCount = allBodies.filter((b) => b && String(b.auditState || '').toLowerCase() === 'cancelled').length;
+    const pendingCount = allBodies.filter((b) => {
+        if (!b || !b.completed) return false;
+        const st = String(b.auditState || '').toLowerCase();
+        return st !== 'approved' && st !== 'changes_requested' && st !== 'cancelled' && st !== 'rejected' && b.approved !== true && b.changesRequested !== true;
+    }).length;
+    const outstandingCount = allBodies.filter((b) => b && !b.completed).length;
     const firstLinked = allBodies.find((b) => b.caseUrl);
     const caseRef = firstLinked ? `[View case thread](<${firstLinked.caseUrl}>)` : '';
     const caseNum = (firstLinked && firstLinked.caseNumber) ? ` — Case #${firstLinked.caseNumber}` : '';
@@ -309,7 +332,7 @@ export function buildMassPanelV2Payload(panelId, groups, discordByMe, { noPing, 
     const sectionBodies = shown.slice(0, V2_SECTION_ME_CAP).map((g) => {
         const lines = (g.bodies || []).map((b, i) => {
             const whoPlain = `**${b.name || 'Unknown'}**` + (b.ooc ? ` ((${b.ooc}))` : '');
-            const tagsOpen = [b.deathType || '', morgueTag(b.morgue), ...(!b.completed ? ['OUTSTANDING'] : [])].filter(Boolean).join(' · ');
+            const tagsOpen = [b.deathType || '', morgueTag(b.morgue)].filter(Boolean).join(' · ');
             // Outstanding only: Load links and countdown chips never dangle
             // off a finished body (nothing left to load or wait out).
             const load = (!b.completed && b.loadUrl) ? ` · [Load Case](<${b.loadUrl}>)` : '';
@@ -323,7 +346,7 @@ export function buildMassPanelV2Payload(panelId, groups, discordByMe, { noPing, 
             // Completed: the whole line strikes through, state reads as bold
             // COMPLETED outside it (staff call — no dangling actions/timers).
             if (b.completed) {
-                const head = `${i + 1}. ~~${whoPlain}${tagsOpen ? ` — ${tagsOpen}` : ''}~~ · **COMPLETED**`;
+                const head = `${i + 1}. ~~${whoPlain}${tagsOpen ? ` — ${tagsOpen}` : ''}~~ · **${auditTag(b)}**`;
                 if (!inlineMode) return `${head}${missingNote}`;
                 const detC = [
                     b.sex ? `Sex: ${b.sex}` : '',
@@ -335,7 +358,7 @@ export function buildMassPanelV2Payload(panelId, groups, discordByMe, { noPing, 
                 ].filter(Boolean).join(' | ');
                 return `${head}` + (detC ? `\n~~${detC}~~` : '') + missingNote;
             }
-            if (!inlineMode) return `${i + 1}. ${whoPlain}${tagsOpen ? ` — ${tagsOpen}` : ''}${load}${dl}${missingNote}`;
+            if (!inlineMode) return `${i + 1}. ${whoPlain}${tagsOpen ? ` — ${tagsOpen}` : ''} · ${auditTag(b)}${load}${dl}${missingNote}`;
             // Inline mode: the complete per-body detail lives in the section
             // itself (same fields as the ephemeral slice). Navigation rides
             // inline too — Load when resolvable, else the case thread.
@@ -348,7 +371,7 @@ export function buildMassPanelV2Payload(panelId, groups, discordByMe, { noPing, 
                 b.location ? `Loc: ${b.location}` : '',
                 morgueTag(b.morgue) ? `Morgue: ${morgueTag(b.morgue).replace(/^morgue: /, '')}` : '',
             ].filter(Boolean).join(' | ');
-            return `${i + 1}. ${whoPlain}${tagsOpen ? ` — ${tagsOpen}` : ''}${nav}${dl}` +
+            return `${i + 1}. ${whoPlain}${tagsOpen ? ` — ${tagsOpen}` : ''} · ${auditTag(b)}${nav}${dl}` +
                 (det ? `\n${det}` : '') + missingNote;
         });
         const loadable = (g.bodies || []).filter((b) => b && !b.completed && b.loadUrl);
@@ -365,14 +388,14 @@ export function buildMassPanelV2Payload(panelId, groups, discordByMe, { noPing, 
     const compactLines = shown.map((g) => {
         const bl = (g.bodies || []).map((b) => {
             const whoPlain = `**${b.name || 'Unknown'}**` + (b.ooc ? ` ((${b.ooc}))` : '');
-            const tagsOpen = [b.deathType || '', morgueTag(b.morgue), ...(!b.completed ? ['OUTSTANDING'] : [])].filter(Boolean).join(' · ');
+            const tagsOpen = [b.deathType || '', morgueTag(b.morgue)].filter(Boolean).join(' · ');
             const load = (!b.completed && b.loadUrl) ? ` · [Load Case](<${b.loadUrl}>)` : '';
             const dl = (!b.completed && typeof b.deadlineUnix === 'number' ? ` · ⏰ <t:${b.deadlineUnix}:R>` : '');
             const missingNote = (b.morgue && b.morgue.found === false) ? `\n${MISSING_MORGUE_NOTE}` : '';
             if (b.completed) {
-                return `• ~~${whoPlain}${tagsOpen ? ` — ${tagsOpen}` : ''}~~ · **COMPLETED**${missingNote}`;
+                return `• ~~${whoPlain}${tagsOpen ? ` — ${tagsOpen}` : ''}~~ · **${auditTag(b)}**${missingNote}`;
             }
-            return `• ${whoPlain}${tagsOpen ? ` — ${tagsOpen}` : ''}${load}${dl}${missingNote}`;
+            return `• ${whoPlain}${tagsOpen ? ` — ${tagsOpen}` : ''} · ${auditTag(b)}${load}${dl}${missingNote}`;
         });
         return `**${g.me}** — ${g.bodies.length} ${g.bodies.length === 1 ? 'body' : 'bodies'}:\n${bl.join('\n') || 'No bodies'}`;
     });
@@ -386,7 +409,9 @@ export function buildMassPanelV2Payload(panelId, groups, discordByMe, { noPing, 
     const headerText =
         `# Mass Autopsy ${stateWord} — ${bodyCount} ${bodyCount === 1 ? 'body' : 'bodies'} / ${meCount} ${meCount === 1 ? 'ME' : 'MEs'}${caseNum}\n` +
         `${caseRef ? `${caseRef}\n` : ''}` +
-        `**Status:** ${openCount} outstanding · ${doneCount} completed.`;
+        `**Status:** ${outstandingCount} outstanding · ${pendingCount} pending audit · ${approvedCount} approved` +
+        (changesCount > 0 ? ` · ${changesCount} changes needed` : '') +
+        (cancelledCount > 0 ? ` · ${cancelledCount} cancelled` : '') + '.';
     const footerText = 'PHMC Dept. of Forensic Medicine — mass turnaround 5–7 days. Full detail (dates, times, locations) on your button.';
     // Usage hint (top of panel — buttons carry last names only, so the full
     // ME name can't fit on them; this line explains the pattern instead).

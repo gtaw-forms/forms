@@ -6,75 +6,108 @@
  * The script runs fetch-all.cjs --headless, waits for it to complete,
  * then sends a summary message to the bot log channel.
  *
+ * Restart-safe: the last attempt is persisted to
+ * `discord-bot/data/cctv-last-fetch.json` (env override CCTV_STATE_PATH) and the
+ * next run is scheduled from it. Restarting the bot no longer forces a fetch;
+ * an interrupted run ("running" left behind by a crash) retries after the boot
+ * settle, and a failed run retries after an hour instead of a full day.
+ *
  * Manual fetches via the frontend API are independent of this timer.
  */
 
-import { spawn } from 'child_process';
-import { dirname } from 'path';
-import { fileURLToPath } from 'url';
+import fs from 'node:fs';
+import { spawn } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { sendLogMessage } from './logChannel.js';
 import { registerTick, unregisterTick } from './scheduler.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SCRIPT_PATH = '/opt/phmc-bot/cctv-script';
 const FETCH_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours (daily)
+const RETRY_DELAY_MS = 60 * 60 * 1000;         // failed run: retry in 1h
+const BOOT_SETTLE_MS = 5 * 60 * 1000;          // let startup Playwright tasks settle
 
-let _timer = null;
-let _intervalHandle = null;
-let _registerTimer = null;
-let _startupTimeout = null;
+const STATE_PATH = process.env.CCTV_STATE_PATH || join(__dirname, '..', 'data', 'cctv-last-fetch.json');
+
+let _registered = false;
+
+function readState() {
+    try {
+        const parsed = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'));
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+
+function writeState(patch) {
+    try {
+        fs.mkdirSync(dirname(STATE_PATH), { recursive: true });
+        const next = { ...readState(), ...patch };
+        const tmp = STATE_PATH + '.tmp';
+        fs.writeFileSync(tmp, JSON.stringify(next, null, 2));
+        fs.renameSync(tmp, STATE_PATH);
+    } catch (err) {
+        console.warn('[CCTV] State write failed:', err.message);
+    }
+}
 
 /**
  * Start the CCTV fetch scheduler.
  * Called once from index.js on bot ready.
  */
 export function startCctvScheduler() {
-    if (_timer) {
+    if (_registered) {
         console.log('[CCTV] Scheduler already running.');
         return;
     }
 
-    console.log(`[CCTV] Scheduler starting — will fetch daily.`);
+    const state = readState();
+    const now = Date.now();
+    const lastAttempt = Number(state.lastAttemptAt) || 0;
+    // A "running" marker at boot means the previous process died mid-fetch.
+    const interrupted = state.lastStatus === 'running';
+    const failed = state.lastStatus === 'error' || state.lastStatus === 'timeout';
 
-    // Run after 5-minute delay so startup health checks (Playwright) finish first,
-    // then every 24 hours. This avoids 4+ Playwright instances running concurrently.
-    // (The 5m one-shot below is NOT part of this migration — owned separately.)
-    _startupTimeout = setTimeout(runCctvFetch, 5 * 60 * 1000);
-    // Delayed initial registration: the scheduler fires non-runAtStart ticks at
-    // the first evaluation, so registering now would add an immediate extra
-    // fetch at boot (defeating the 5m settle delay above). Registering after
-    // one full interval preserves the original setInterval phase (first tick
-    // ~24h after start, steady daily cadence after).
-    if (_registerTimer) clearTimeout(_registerTimer);
-    _registerTimer = setTimeout(() => {
-        _registerTimer = null;
-        registerTick('cctv-fetch', {
-            intervalMs: FETCH_INTERVAL_MS,
-            runAtStart: false,
-            fn: () => runCctvFetch(),
-        });
-        _intervalHandle = true;
-    }, FETCH_INTERVAL_MS);
-    _timer = true;
+    let dueAt = now;
+    if (lastAttempt && !interrupted) {
+        dueAt = lastAttempt + (failed ? RETRY_DELAY_MS : FETCH_INTERVAL_MS);
+    }
+    const delay = Math.max(BOOT_SETTLE_MS, dueAt - now);
+    const nextInH = (delay / 3600000).toFixed(1);
+
+    if (interrupted) {
+        console.log(`[CCTV] Previous run was interrupted — retrying in ${nextInH}h.`);
+    } else if (!lastAttempt) {
+        console.log(`[CCTV] No previous run recorded — first fetch in ${nextInH}h.`);
+    } else if (failed) {
+        const ageH = ((now - lastAttempt) / 3600000).toFixed(1);
+        console.log(`[CCTV] Last run ${state.lastStatus} ${ageH}h ago — retrying in ${nextInH}h.`);
+    } else {
+        const ageH = ((now - lastAttempt) / 3600000).toFixed(1);
+        console.log(`[CCTV] Last attempt ${ageH}h ago — next fetch in ${nextInH}h (no boot fetch).`);
+    }
+
+    // One tick owns the cadence: first fire after the persisted delay, then
+    // every 24h. runAtStart stays false so startScheduler() cannot re-arm it.
+    registerTick('cctv-fetch', {
+        intervalMs: FETCH_INTERVAL_MS,
+        runAtStart: false,
+        initialDelayMs: delay,
+        fn: () => runCctvFetch(),
+    });
+    _registered = true;
 }
 
 /**
  * Stop the scheduler (cleanup on shutdown).
  */
 export function stopCctvScheduler() {
-    if (_startupTimeout) {
-        clearTimeout(_startupTimeout);
-        _startupTimeout = null;
-    }
-    if (_registerTimer) {
-        clearTimeout(_registerTimer);
-        _registerTimer = null;
-    }
-    if (_intervalHandle) {
+    if (_registered) {
         unregisterTick('cctv-fetch');
-        _intervalHandle = null;
+        _registered = false;
     }
-    _timer = null;
     console.log('[CCTV] Scheduler stopped.');
 }
 
@@ -83,6 +116,7 @@ export function stopCctvScheduler() {
  */
 async function runCctvFetch() {
     const startTime = Date.now();
+    writeState({ lastAttemptAt: startTime, lastStatus: 'running', lastError: null });
     console.log('[CCTV] Running scheduled fetch...');
 
     try {
@@ -123,6 +157,7 @@ async function runCctvFetch() {
 
         if (exitCode === 'TIMEOUT') {
             console.warn(`[CCTV] Scheduled fetch timed out after 150s\n--- output tail ---\n${outTail}`);
+            writeState({ lastStatus: 'timeout', lastFinishedAt: Date.now(), lastDurationMs: Date.now() - startTime });
             sendLogMessage(`[CCTV] Scheduled fetch timed out after 150s.\n\`\`\`\n${outTail.slice(0, 1500)}\n\`\`\``);
             return;
         }
@@ -143,6 +178,13 @@ async function runCctvFetch() {
         ].filter(Boolean).join('');
 
         console.log(message);
+        writeState({
+            lastStatus: exitCode === 0 ? 'ok' : 'error',
+            lastFinishedAt: Date.now(),
+            lastDurationMs: Date.now() - startTime,
+            lastSummary: message.slice(0, 300),
+            ...(exitCode === 0 ? {} : { lastError: exitDesc }),
+        });
 
         // Brief summary for Discord (avoid spam with full camera list)
         let detail = `**CCTV Logs Fetched**\n\`${newEntries}\` new entries | \`${elapsed}s\` | \`${successCount}/${totalCameras}\` cameras`;
@@ -172,6 +214,12 @@ async function runCctvFetch() {
 
     } catch (err) {
         console.error('[CCTV] Scheduled fetch error:', err.message);
+        writeState({
+            lastStatus: 'error',
+            lastError: String(err.message || err).slice(0, 300),
+            lastFinishedAt: Date.now(),
+            lastDurationMs: Date.now() - startTime,
+        });
         sendLogMessage(`[CCTV] Fetch error: ${err.message}`);
     }
 }

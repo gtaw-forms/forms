@@ -14,6 +14,16 @@ export const DEPLOY_TRACKED_FORMS = [
     'mass-ftality-test',
 ];
 
+/**
+ * Forms that must always auto-deploy. The bot's workflow (assignment, audit,
+ * distribution) depends on seeing every one of these, so a stored opt-out must
+ * never route them to newSavedReports. Autopsy is forced on the web save path,
+ * in the consent modal, and in the bot's deploy-time re-check.
+ */
+export const FORCED_DEPLOY_FORMS = new Set(['autopsy']);
+
+export const isForcedDeployForm = (formId) => FORCED_DEPLOY_FORMS.has(formId);
+
 export const FORM_LABELS = {
     // Coroners
     coroner_email:        'Coroner Email (PM)',
@@ -69,7 +79,8 @@ function writeLocalConsent(patch) {
 function withDefaults(data) {
     const out = { ...(data || {}) };
     for (const formId of DEPLOY_TRACKED_FORMS) {
-        if (out[formId] === undefined) out[formId] = true;
+        if (isForcedDeployForm(formId)) out[formId] = true;
+        else if (out[formId] === undefined) out[formId] = true;
     }
     return out;
 }
@@ -79,6 +90,8 @@ function withDefaults(data) {
  * Used by useFormSaver.js to determine deploy path.
  */
 export async function checkConsentDirect(uid, formId) {
+    // Forced forms never depend on a stored preference (or on being signed in).
+    if (isForcedDeployForm(formId)) return true;
     if (!uid) return false;
     try {
         const snap = await get(ref(database, `${CONSENT_ROOT}/${uid}/${formId}`));
@@ -134,40 +147,48 @@ export function useConsent() {
     }, [uid]);
 
     const setConsent = useCallback(async (formId, value) => {
+        const nextValue = isForcedDeployForm(formId) ? true : value;
         if (!uid) {
             console.log('[useConsent] No uid (localhost) — writing to local mirror');
-            writeLocalConsent({ [formId]: value });
-            setConsentState(prev => ({ ...prev, [formId]: value }));
+            writeLocalConsent({ [formId]: nextValue });
+            setConsentState(prev => ({ ...prev, [formId]: nextValue }));
             setHasSavedConsent(true);
             return;
         }
-        await set(ref(database, `${CONSENT_ROOT}/${uid}/${formId}`), value);
-        setConsentState(prev => ({ ...prev, [formId]: value }));
+        await set(ref(database, `${CONSENT_ROOT}/${uid}/${formId}`), nextValue);
+        setConsentState(prev => ({ ...prev, [formId]: nextValue }));
         setHasSavedConsent(true);
     }, [uid]);
 
     const saveAllConsent = useCallback(async (all) => {
+        // Forced forms are written as true even if the caller passed false or
+        // omitted them, so saving the modal repairs a stale opt-out.
+        const sanitized = {};
+        for (const formId of DEPLOY_TRACKED_FORMS) {
+            if (isForcedDeployForm(formId)) sanitized[formId] = true;
+        }
+        for (const [formId, value] of Object.entries(all || {})) {
+            if (!formId) continue;
+            sanitized[formId] = isForcedDeployForm(formId) ? true : value;
+        }
+
         if (!uid) {
             // Localhost dev — no Firebase Auth, mirror + local state only
             console.log('[useConsent] No uid (localhost) — saving to local mirror only');
-            writeLocalConsent(all);
-            setConsentState(prev => ({ ...prev, ...all }));
+            writeLocalConsent(sanitized);
+            setConsentState(prev => ({ ...prev, ...sanitized }));
             setHasSavedConsent(true);
             return;
         }
         // Scope to the user's consent path — NEVER write to the root ref (would wipe the DB)
         const userConsentRef = ref(database, `${CONSENT_ROOT}/${uid}`);
-        const sanitized = {};
-        for (const [formId, value] of Object.entries(all)) {
-            if (formId) sanitized[formId] = value;
-        }
         await set(userConsentRef, sanitized);
         setConsentState(prev => ({ ...prev, ...sanitized }));
         setHasSavedConsent(true);
     }, [uid]);
 
     const getConsent = useCallback((formId) => {
-        return consent[formId] !== false;
+        return isForcedDeployForm(formId) || consent[formId] !== false;
     }, [consent]);
 
     return { consent, setConsent, saveAllConsent, getConsent, hasSavedConsent, consentLoaded };

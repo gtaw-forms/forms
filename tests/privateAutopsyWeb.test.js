@@ -242,6 +242,9 @@ describe('private case creation', () => {
             isPrivate: true, faction: 'lspd', agencyForum: 'LSPD',
             deliveryDRDB: true, source: 'web-private', caseNum: '777',
             caseTopicId: '9001', assignedTo: 'Avery Stone',
+            // Regression: the monitor's assignment-reply sweep reposts when this
+            // is missing, which produced a duplicate "assigned" reply in f=266.
+            assignmentReplyStatus: 'completed',
         });
         expect(entryWrite.v.parsed.requesterName).toBe('Officer J. Baker');
     });

@@ -3019,6 +3019,11 @@ export async function retryFailedAssignmentReplies(db, { entries, memberList } =
         // with nothing to fix should do zero forum work (no memberlist, no login).
         const needsRetry = (e) => {
             if (!e || e.completedAt) return false;
+            // Terminal entries (skipped / cancelled / denied / dry_run) are
+            // never active work — without this a skipped request keeps
+            // reposting its assignment reply on every heartbeat (seen live:
+            // #10507 re-announced after its duplicate-marking).
+            if (TERMINAL_STATES.has(String(e.caseState || '').toLowerCase())) return false;
             if (e.caseState === 'multi' && e.cases) {
                 return Object.values(e.cases).some(c => c && c.assignedTo &&
                     c.assignmentReplyStatus !== 'completed' && c.assignmentReplyStatus !== 'attempting' &&
@@ -3144,6 +3149,12 @@ export async function retryFailedAssignmentReplies(db, { entries, memberList } =
                 continue;
             }
             if (entry.assignedTo && entry.assignmentReplyStatus !== 'completed' && !entry.completedAt) {
+                // Terminal entries (skipped / cancelled / denied / dry_run) are
+                // never retried — the multi branch above only matches
+                // caseState 'multi', so a skipped collection would fall through
+                // to here and re-announce (seen live: #10507 at 00:17 after its
+                // duplicate-marking).
+                if (TERMINAL_STATES.has(String(entry.caseState || '').toLowerCase())) continue;
                 const caseTopicId = entry.caseTopicId;
                 if (!caseTopicId) continue;
 

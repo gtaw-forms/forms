@@ -80,7 +80,7 @@ async function registerCommands() {
     // PHMC guild gets a trimmed public set (env-overridable); the primary
     // guild keeps the full arsenal. Guild IDs are committable, not secrets.
     const phmcGuildId = process.env.PHMC_GUILD_ID || '860254678653992992';
-    const phmcCommandNames = (process.env.PHMC_COMMANDS || 'reassign-autopsy,autopsy-loa,card,outstanding-autopsies,repost-mass-panel,manage-forms')
+    const phmcCommandNames = (process.env.PHMC_COMMANDS || 'reassign-autopsy,mark-duplicate,autopsy-loa,card,outstanding-autopsies,repost-mass-panel,manage-forms')
         .split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
 
     const rest = new REST({ version: '10' }).setToken(token);
@@ -440,6 +440,18 @@ client.on('interactionCreate', async (interaction) => {
         return;
     }
 
+    // Autopsy audit PoC (dev staging only). Remove with services/auditPoc.js.
+    if (interaction.isButton() && interaction.customId.startsWith('audit_poc_')) {
+        const { handleAuditPocButton } = await import('./services/auditPoc.js');
+        await handleAuditPocButton(interaction);
+        return;
+    }
+    if (interaction.isModalSubmit() && interaction.customId.startsWith('audit_poc_modal_')) {
+        const { handleAuditPocModal } = await import('./services/auditPoc.js');
+        await handleAuditPocModal(interaction);
+        return;
+    }
+
     // Handle Feedback bot buttons (fb:<action>:<sessionId> — owner only)
     if (interaction.isButton() && interaction.customId.startsWith('fb:')) {
         const { onFeedbackButton } = await import('./services/feedback/controller.js');
@@ -715,6 +727,18 @@ client.on('interactionCreate', async (interaction) => {
     if (interaction.isModalSubmit() && interaction.customId.startsWith('singlev2_reasmodal_')) {
         const { handleSinglePanelV2ReassignModal } = await import('./services/singlePanelV2.js');
         if (await handleSinglePanelV2ReassignModal(interaction)) return;
+    }
+    if (interaction.isModalSubmit() && interaction.customId.startsWith('massv2_dupmodal_')) {
+        const { handleMassPanelV2DuplicateModal } = await import('./services/massPanelV2.js');
+        if (await handleMassPanelV2DuplicateModal(interaction)) return;
+    }
+    if (interaction.isModalSubmit() && interaction.customId.startsWith('singlev2_dupmodal_')) {
+        const { handleSinglePanelV2DuplicateModal } = await import('./services/singlePanelV2.js');
+        if (await handleSinglePanelV2DuplicateModal(interaction)) return;
+    }
+    if (interaction.isModalSubmit() && interaction.customId.startsWith('mass_dupmodal_')) {
+        const { handleMassDuplicateModal } = await import('./services/massAssignmentPanel.js');
+        if (await handleMassDuplicateModal(interaction)) return;
     }
 
     // Handle autocomplete for commands that support it

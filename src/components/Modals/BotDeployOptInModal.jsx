@@ -188,7 +188,7 @@ const BotDeployOptInModal = ({
                             {label}
                             {formId === 'autopsy' && (
                                 <span style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: 2, fontStyle: 'italic' }}>
-                                    Required — cannot be disabled
+                                    Required — autopsies are always routed to the bot for supervisor audit
                                 </span>
                             )}
                             {!isTracked && (

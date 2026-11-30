@@ -80,10 +80,12 @@ function evaluate() {
 /**
  * Register (or replace) a periodic tick.
  * @param {string} name unique tick name
- * @param {{ intervalMs: number, jitterMs?: number, runAtStart?: boolean, fn: () => void | Promise<void> }} opts
+ * @param {{ intervalMs: number, jitterMs?: number, runAtStart?: boolean, initialDelayMs?: number, fn: () => void | Promise<void> }} opts
+ * initialDelayMs delays the FIRST run only (the interval applies after it); it
+ * lets a persisted schedule survive a restart without an immediate re-run.
  * @returns {void}
  */
-export function registerTick(name, { intervalMs, jitterMs = 0, runAtStart = false, fn }) {
+export function registerTick(name, { intervalMs, jitterMs = 0, runAtStart = false, initialDelayMs = 0, fn }) {
   if (typeof name !== 'string' || !name) throw new TypeError('registerTick: name must be a non-empty string');
   if (!Number.isFinite(intervalMs) || intervalMs <= 0) throw new TypeError('registerTick: intervalMs must be a positive number');
   if (typeof fn !== 'function') throw new TypeError('registerTick: fn must be a function');
@@ -91,6 +93,7 @@ export function registerTick(name, { intervalMs, jitterMs = 0, runAtStart = fals
     console.warn(`[Scheduler] Re-registering tick '${name}' — replacing previous entry`);
   }
   const now = Date.now();
+  const initialDelay = Number(initialDelayMs);
   entries.set(name, {
     intervalMs,
     jitterMs: Number(jitterMs) > 0 ? Number(jitterMs) : 0,
@@ -102,8 +105,9 @@ export function registerTick(name, { intervalMs, jitterMs = 0, runAtStart = fals
     lastError: null,
     skipCount: 0,
     // runAtStart entries are due immediately so the first evaluation runs
-    // them; otherwise spread the first fire by rand(0..jitterMs).
-    nextRunAt: runAtStart ? now : now + jitterDelay(jitterMs),
+    // them; an explicit initialDelayMs wins (restart-safe schedules);
+    // otherwise spread the first fire by rand(0..jitterMs).
+    nextRunAt: runAtStart ? now : now + (Number.isFinite(initialDelay) && initialDelay > 0 ? Math.floor(initialDelay) : jitterDelay(jitterMs)),
   });
 }
 
