@@ -778,6 +778,524 @@ export async function runMedicalExaminerFormStep({ entry, reportData, caseNum, r
 }
 
 /**
+ * Release ONE completed autopsy entry: persist the completion, run the
+ * agency/PHMC/LSPD/DM completion steps and retire the assignment panels.
+ * Extracted verbatim from the distribution loop in handleAutopsyReply
+ * (slice 1 of the autopsy audit gate — behaviour-preserving).
+ *
+ * @param {object} params
+ * @param {object} params.db — RTDB ref factory
+ * @param {object} params.client — PHMC forum client
+ * @param {string} params.key — autopsy-requested topic id
+ * @param {object} params.entry — autopsy-requested record
+ * @param {object} params.ref — RTDB ref for that entry
+ * @param {object} params.reportData — scheduled report
+ * @param {string} params.bbCode — report BBCode
+ * @param {object|null} params.massBodyCtx — matched cases/<idx> body
+ * @param {string|null} params.f266ReplyPostId — this body’s f=266 post id
+ * @param {string|null} params.f266ReplyUrl — this body’s f=266 post url
+ * @param {string|null} params.portalReportAuthor — report author id
+ * @param {string|null} params.portalReportKey — report key
+ */
+export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportData, bbCode, massBodyCtx, f266ReplyPostId, f266ReplyUrl, portalReportAuthor, portalReportKey }) {
+    let completedTopicId = null;
+    completedTopicId = key;
+    // Multi-decedent records: use the per-case record for
+    // identity/state so each case completes independently.
+    const caseRec = entry._caseRec || null;
+    const caseIdx = entry._caseIdx ?? null;
+
+    // Private cases (confidential autopsies) never crosspost to LSPD/LSSD.
+    const isPrivateEntry = entry.isPrivate === true;
+
+    console.log('[AUTO-COMPLETE] Marking autopsy request as completed in Firebase');
+    const isMulti = caseRec != null;
+    let allCasesDone = true;
+    let massCasesVal = null; // fresh cases/<idx> map for batched payloads below
+    if (isMulti) {
+        // Per-case completion — the request stays open until
+        // every decedent's case has completed.
+        // This body's own f=266 reply identity lands here too
+        // (per-body replyPostId/replyUrl inside the shared
+        // thread); other bodies' rows are never touched.
+        const ownBody = massBodyCtx && massBodyCtx.rkey === key && massBodyCtx.ci === caseIdx;
+        await ref.child(`cases/${caseIdx}`).update({
+            completedAt: new Date().toISOString(),
+            completedBbCode: bbCode,
+            // Portal identity per body: the collection-level
+            // keys only land when the LAST body finishes, so
+            // a per-body ME-form retry had nothing to read
+            // (Nov 2026 — #10493 filed no DRDB form at all).
+            reportAuthorId: portalReportAuthor,
+            reportKey: portalReportKey,
+            ...(ownBody && f266ReplyPostId ? { replyPostId: f266ReplyPostId } : {}),
+            ...(ownBody && f266ReplyUrl ? { replyUrl: f266ReplyUrl } : {}),
+        });
+        const casesSnap = await ref.child('cases').once('value');
+        massCasesVal = casesSnap.val() || {};
+        allCasesDone = Object.values(massCasesVal).every(c => c.completedAt);
+        const doneCount = Object.values(massCasesVal).filter(c => c.completedAt).length;
+        const totalCount = Object.values(massCasesVal).length;
+        console.log(`[MASS] #${key} BODY ${Number(caseIdx) + 1}/${totalCount} DONE: ${caseRec?.name || '?'} ((${caseRec?.oocName || '?'})) by ${caseRec?.assignedTo || entry.assignedTo || '?'} — collection ${doneCount}/${totalCount}${allCasesDone ? ' — ALL COMPLETE, batched send follows' : ' (external sends deferred)'}`);
+        if (allCasesDone) {
+            // Portal identity: retries and notices link the
+            // filed autopsy report — persist its address
+            // (captured above, never the topic id).
+            await ref.update({ completedAt: new Date().toISOString(), completedBbCode: bbCode, reportAuthorId: portalReportAuthor, reportKey: portalReportKey });
+            console.log('[AUTO-COMPLETE] All decedent cases complete — request marked completed');
+            // Retire the mass panel(s) now that there is
+            // nothing left to press them for (best-effort —
+            // rows disable, Firebase refs cleared). Both
+            // generations retire; only the posted one hits.
+            try {
+                const { retireMassPanel } = await import('./massAssignmentPanel.js');
+                await retireMassPanel(db, state.discordClient, key).catch(() => {});
+                const { retireMassPanelV2 } = await import('./massPanelV2.js');
+                await retireMassPanelV2(db, state.discordClient, key).catch(() => {});
+            } catch { /* panel retire best-effort ignored: completion itself already persisted */ }
+        }
+    } else {
+        // Portal identity (see above).
+        await ref.update({
+            completedAt: new Date().toISOString(),
+            completedBbCode: bbCode,
+            reportAuthorId: portalReportAuthor,
+            reportKey: portalReportKey,
+            ...(f266ReplyPostId ? { replyPostId: f266ReplyPostId } : {}),
+            ...(f266ReplyUrl ? { replyUrl: f266ReplyUrl } : {}),
+        });
+    }
+    console.log("[AUTO] [OK] Marked autopsy-requested #" + key + " as completed");
+
+    // Decrement the ME's active case count in the rotation tracker.
+    // Per-body ME only (caseRec.assignedTo) — other bodies'
+    // assignments in a shared-thread collection are untouched.
+    const completingMe = caseRec?.assignedTo || entry.assignedTo;
+    if (completingMe) {
+        clearAssignment(db, completingMe, key).catch(err => {
+            console.warn(`[AUTO-COMPLETE] rotation tracking error: ${err.message}`);
+        });
+    }
+
+    // ── Consolidated progress embed (one self-updating message per entry) ──
+    const caseName = caseRec?.name || caseRec?.oocName || entry.name || entry.oocName || key;
+    const progress = new DeployProgressEmbed(state.discordClient, process.env.BOT_LOG_CHANNEL_ID, entry.appBuild);
+    await progress.start(`Autopsy Completion — ${caseName}`);
+
+    const requesterName = entry.parsed?.requesterName || "Requesting Party";
+    const caseTitle = entry.caseUrl || entry.title || "Autopsy Case";
+    const stepPromises = [];
+    const stepFailed = {};
+
+    // Save the report BBCode + OOC name so retryFailedLssdCrossposts /
+    // the force script can re-post if these steps fail or are skipped.
+    // Per-topic multi records scope this to the body's own case so
+    // body 2 never overwrites body 1's stored report.
+    if (state.dbRef) {
+        const caseScoped = isMulti && !isSharedThreadCollection(entry) && caseIdx !== null;
+        const bbScope = caseScoped ? `autopsy-requested/${key}/cases/${caseIdx}` : `autopsy-requested/${key}`;
+        state.dbRef.child(bbScope).update({
+            lssdCrosspostBbCode: bbCode,
+            lssdCrosspostOoc: (caseScoped ? caseRec?.oocName : entry.oocName) || reportData.data?.decedentOOC || '',
+        }).catch(() => {});
+    }
+
+    // ── Agency completion + report — posts FIRST for registry-faction cases ──
+    // The combined reply (completion notice + full report) goes out to the
+    // requesting faction's OWN subforum (LSSD f=2263 / SADCR f=2328 /
+    // DAO f=2331 — all on lssd.gta.world) before the PHMC completion notice
+    // so its topic URL can be embedded in the f=265 reply below.
+    const completionFaction = isPrivateEntry
+        ? 'private'
+        : (String(entry.faction || '').toLowerCase()
+            || (/\[(lssd|lspd|sadcr|dao)\]/i.exec(entry.title || '') || [])[1]?.toLowerCase()
+            || null);
+    const completionAgencyCfg = isAgencyFaction(completionFaction)
+        ? getAgencyForum(completionFaction)
+        : null;
+    const completionFx = completionAgencyCfg ? completionFaction.toLowerCase() : 'lssd';
+    let completionBb = buildCompletionBb(caseTitle, requesterName, { faction: completionFaction, formsAutopsy: entry.formsAutopsy });
+    // Shared-thread mass collection: the agency combined reply
+    // fires ONCE with every body (array input) when the last
+    // body completes; partials defer so no premature singles
+    // go out. One completion URL set per collection (top level).
+    const sharedBatch = isMulti && isSharedThreadCollection(entry);
+    let agencyBodies = null;
+    if (sharedBatch && allCasesDone) {
+        const batch = buildBatchedBodiesPayload(massCasesVal || {});
+        agencyBodies = Object.keys(massCasesVal || {}).filter((k) => /^\d+$/.test(k)).map(Number).sort((a, b) => a - b).map((i) => ({
+            name: massCasesVal[i]?.name || '',
+            oocName: massCasesVal[i]?.oocName || '',
+            bbCode: massCasesVal[i]?.completedBbCode || '',
+        }));
+        console.log(`[AUTO-COMPLETE] Shared collection — batched agency reply (${batch.count} bodies)`);
+    }
+    let agencyCompletionUrl = null;
+    if (!isPrivateEntry && sharedBatch && !allCasesDone) {
+        await startCompletionStep(key, 'lssdCombinedReply', 'Deferred — collection has pending bodies');
+        await finishCompletionStep(key, 'lssdCombinedReply', true, 'Deferred — not all bodies complete');
+        await progress.addStep('Agency Completion + Report', 'ok', 'Deferred until all bodies complete');
+    } else if (!isPrivateEntry) {
+        const caseScoped = isMulti && !isSharedThreadCollection(entry) && caseIdx !== null;
+        const lssdRes = await postLssdCombinedReply({
+            key, entry, reportData, completionBb, bbCode, bodies: agencyBodies, progress, stepFailed, caseIdx,
+        });
+        agencyCompletionUrl = lssdRes.url;
+        if (lssdRes.ok && agencyCompletionUrl && state.dbRef) {
+            const urlScope = caseScoped ? `autopsy-requested/${key}/cases/${caseIdx}` : `autopsy-requested/${key}`;
+            await state.dbRef.child(urlScope).update({
+                [`${completionFx}CompletionUrl`]: agencyCompletionUrl,
+                [`${completionFx}CrosspostStatus`]: 'completed',
+                [`${completionFx}CrosspostedAt`]: new Date().toISOString(),
+            }).catch(() => {});
+        }
+        if (agencyCompletionUrl) completionBb = buildCompletionBb(caseTitle, requesterName, { faction: completionFaction, lssdUrl: agencyCompletionUrl, formsAutopsy: entry.formsAutopsy });
+    } else {
+        await finishCompletionStep(key, 'lssdCombinedReply', true, 'Private case — agency crosspost skipped');
+        await progress.addStep('Agency Completion + Report', 'ok', 'Skipped (private case)');
+    }
+
+    // ── PHMC completion reply ──
+    // Runs after the LSSD post, carrying the direct LSSD link when one was posted.
+    // Multi-decedent requests defer the "COMPLETED" notice until EVERY
+    // decedent's case is done, so the requester never sees a premature
+    // "We have completed the autopsy investigation" for an open request.
+    await progress.addStep('PHMC Reply', 'pending');
+    stepPromises.push((async () => {
+        const stepName = 'phmcCompletionReply';
+        // Private cases have no public request topic — entry.topicId
+        // is the f=266 case topic, so there is nothing to reply to
+        // here (the report itself is already the case-thread reply).
+        if (isPrivateEntry) {
+            await finishCompletionStep(key, stepName, true, 'Private case — no public request topic');
+            await progress.addStep('PHMC Reply', 'skip', 'Confidential — no public post');
+            return;
+        }
+        if (isMulti && !allCasesDone) {
+            await startCompletionStep(key, stepName, 'Deferred — request has pending decedents');
+            await finishCompletionStep(key, stepName, true, 'Deferred — not all decedent cases complete');
+            await progress.addStep('PHMC Reply', 'ok', 'Deferred until all decedents complete');
+            return;
+        }
+        await startCompletionStep(key, stepName, 'Reply to #' + entry.topicId);
+        try {
+            // Shared-thread collection: the public request-thread
+            // reply is the SINGLE default completion notice —
+            // no per-body repetition, no report links. Full
+            // reports travel via DM + case thread.
+            let payloads = [completionBb];
+            if (sharedBatch && allCasesDone) {
+                console.log(`[AUTO-COMPLETE] Shared collection — single completion notice`);
+            }
+            let r = null;
+            let firstR = null;
+            for (let pi = 0; pi < payloads.length; pi++) {
+                // Edit-in-place only for the single-part case;
+                // multi-part batches post fresh parts.
+                r = payloads.length === 1
+                    ? await postOrEditReply(client, {
+                        topicId: entry.topicId,
+                        forumId: AUTOPSY_REQUEST_FORUM_ID,
+                        bbCode: payloads[pi],
+                        existingPostId: entry.phmcCompletionReplyPostId || null,
+                        logTag: 'PHMC-COMPLETION',
+                    })
+                    : await client.replyToTopic(entry.topicId, AUTOPSY_REQUEST_FORUM_ID, payloads[pi], { dryRun: false });
+                if (!firstR) firstR = r;
+                if (!r.ok) break;
+            }
+            r = r || { ok: false, reason: 'No payload' };
+            const skipped = r.topicMissing === true;
+            // Persist the reply post id so a future retry edits
+            // instead of posting a duplicate completion notice.
+            if (r.ok && state.dbRef) {
+                const replyPostId = extractReplyPostId((firstR || r).url);
+                if (replyPostId) {
+                    await state.dbRef.child(`autopsy-requested/${key}`).update({
+                        phmcCompletionReplyPostId: replyPostId,
+                        phmcCompletionReplyUrl: (firstR || r).url || null,
+                    }).catch(() => {});
+                }
+            }
+            await finishCompletionStep(key, stepName, r.ok || skipped, skipped ? 'Request topic #' + entry.topicId + ' no longer exists — nothing to reply to' : (r.ok ? 'Reply posted to #' + entry.topicId : (r.reason || 'Unknown')));
+            await progress.addStep('PHMC Reply', r.ok || skipped ? 'ok' : 'fail', skipped ? 'Topic gone' : (r.ok ? '#' + entry.topicId : (r.reason || 'Failed')));
+            if (!r.ok && !skipped) stepFailed.PHMC = true;
+        } catch (e) {
+            await finishCompletionStep(key, stepName, false, e.message);
+            await progress.addStep('PHMC Reply', 'fail', e.message);
+            stepFailed.PHMC = true;
+        }
+    })());
+    // LSSD cross-post + DM handled as completion steps below (in parallel).
+
+    // ── LSPD crosspost step (retired Nov 2026 — dead board) ──
+    // Historic entries may still carry a detection-time
+    // lspdTopicId; the gate keeps working via isLspdCase.
+    const lspdTopicId = entry.lspdTopicId || null;
+    // Faction is determined by the REQUEST (entry.faction / [LSPD] tag) — the
+    // report's department field is only a hint for requests with no clear tag.
+    const lspdFaction = (entry.faction || '').toLowerCase();
+    const lspdTitleTag = (/\[(lssd|lspd)\]/i.exec(entry.title || '') || [])[1]?.toLowerCase() || '';
+    const lspdDept = (typeof reportData?.data?.department === 'object'
+        ? (reportData.data.department.label || reportData.data.department.value || '')
+        : (reportData?.data?.department || '')).toLowerCase();
+    const isLssdEntry = lspdFaction === 'lssd' || lspdTitleTag === 'lssd';
+    const isLspdCase = lspdFaction === 'lspd' || lspdTitleTag === 'lspd'
+        || (!isLssdEntry && (lspdDept.includes('lspd') || lspdDept.includes('police')));
+    if (isPrivateEntry) {
+        await finishCompletionStep(completedTopicId, 'lspdCrosspost', true, 'Private case — LSPD crosspost skipped');
+        await progress.addStep('LSPD Crosspost', 'ok', 'Skipped (private case)');
+    } else if (sharedBatch && !allCasesDone) {
+        await startCompletionStep(completedTopicId, 'lspdCrosspost', 'Deferred — collection has pending bodies');
+        await finishCompletionStep(completedTopicId, 'lspdCrosspost', true, 'Deferred — not all bodies complete');
+        await progress.addStep('LSPD Crosspost', 'ok', 'Deferred until all bodies complete');
+    } else if (lspdTopicId || isLspdCase) {
+        // Inbox retirement (Nov 2026): LSPD takes no inbox
+        // notices — their portal replaced them. Delivery
+        // runs via the ME liaison form step below plus the
+        // share link. Step name kept so dashboards and the
+        // retry sweep keep keying on it.
+        const stepName = 'lspdCrosspost';
+        await startCompletionStep(completedTopicId, stepName, 'Inbox retired — no LSPD notice sent');
+        await finishCompletionStep(completedTopicId, stepName, true, 'Retired: LSPD inbox notices removed Nov 2026 (delivery via ME form + share link)');
+        await progress.addStep('LSPD Crosspost', 'skip', 'Inbox retired');
+    } else {
+        await finishCompletionStep(completedTopicId, 'lspdCrosspost', true, 'No LSPD topic ID (not an LSPD case)');
+    }
+
+    // ── 3b. LSPD Medical Examiner liaison form ──
+    // Files the portal medical-examiner-case-submission form
+    // for LSPD autopsies. Same two-phase step tracking as the
+    // notice above; dry-run default verifies only. New step
+    // name (lspdMedicalExaminerForm) — existing keys untouched.
+    // Private LSPD cases DO file here: DRDB is their only
+    // delivery route (inbox notices retired Nov 2026). Private
+    // cases from other agencies still skip it.
+    //
+    // Shared mass collections file ONE form PER BODY, keyed
+    // `lspdMedicalExaminerForm@<caseIdx>`. The old
+    // collection-level deferral waited for the last body and
+    // then only the LAST report was in hand, so a 3-body
+    // collection produced ZERO DRDB records (live: #10493).
+    const privateLspdDelivery = isPrivateEntry && (entry.deliveryDRDB === true || isLspdCase);
+    const meStepName = meFormStepName(sharedBatch, caseIdx);
+    if (isPrivateEntry && !privateLspdDelivery) {
+        await finishCompletionStep(completedTopicId, meStepName, true, 'Private case — not an LSPD DRDB delivery');
+        await progress.addStep('LSPD ME Form', 'ok', 'Skipped (private, non-LSPD)');
+    } else if (lspdTopicId || isLspdCase || privateLspdDelivery) {
+        await progress.addStep('LSPD ME Form', 'pending');
+        stepPromises.push((async () => {
+            await startCompletionStep(completedTopicId, meStepName, 'ME liaison form');
+            try {
+                const r = await runMedicalExaminerFormStep({
+                    entry,
+                    // Per body: the request names the decedent,
+                    // the report may not (a placeholder name or a
+                    // PK/CK marker in the OOC slot).
+                    reportData: resolveBodyFilingData(reportData, caseRec),
+                    caseNum: caseRec?.caseNum || entry.caseNum || '',
+                    requestLink: entry.caseUrl || entry.topicUrl || '',
+                    meName: completingMe || '',
+                });
+                await finishCompletionStep(completedTopicId, meStepName, r.ok, r.detail);
+                await progress.addStep('LSPD ME Form', r.ok ? 'ok' : 'fail', r.detail);
+                if (!r.ok) stepFailed.LSPD = true;
+            } catch (e) {
+                console.error('[AUTO-COMPLETE] LSPD ME form error: ' + e.message);
+                await finishCompletionStep(completedTopicId, meStepName, false, e.message);
+                await progress.addStep('LSPD ME Form', 'fail', e.message);
+                stepFailed.LSPD = true;
+            }
+        })());
+    } else {
+        await finishCompletionStep(completedTopicId, meStepName, true, 'No LSPD topic ID (not an LSPD case)');
+    }
+
+    // ── 4. DM the requester on its own isolated client ──
+    // For private cases with pm_forum, DM goes to pmRecipient on the
+    // configured forum (LSPD/LSSD/PHMC). Otherwise the standard flow
+    // resolves the PHMC topic poster as the DM target.
+    await progress.addStep('DM Requester', 'pending');
+    stepPromises.push((async () => {
+        const dmClient = createIsolatedClient('dm');
+
+        // Forum key first: the portal branch below reads it,
+        // and const-declaring it later would TDZ-throw here.
+        const deliveryForumKey = String(
+            (isPrivateEntry && entry.pmForum) ? entry.pmForum
+            : (entry.formsAutopsy === true ? (entry.agencyForum || 'phmc') : '')
+        ).toLowerCase();
+
+        // Multi-decedent requests defer the DM until every decedent
+        // is done — no premature "completed" DM for an open request.
+        if (isMulti && !allCasesDone) {
+            await startCompletionStep(key, 'dmSent', 'Deferred — collection has pending bodies');
+            await finishCompletionStep(key, 'dmSent', true, 'Deferred — not all bodies complete');
+            await progress.addStep('DM Requester', 'ok', 'Deferred until all decedents complete');
+            try { await dmClient.close(); } catch { /* isolated DM client cleanup best-effort ignored: deferred step already recorded */ }
+            return;
+        }
+
+        // Inbox retirement (Nov 2026): LSPD-targeted DMs are
+        // skipped — LSPD takes no inbox notices (their
+        // portal replaced them) and its phpBB board is
+        // dead, so phpBB PMs there are dead too. Covers
+        // private pmForum=lspd and web-forms
+        // agencyForum=lspd. All other forums keep the
+        // phpBB PM path below untouched.
+        if (deliveryForumKey === 'lspd') {
+            await finishCompletionStep(key, 'dmSent', true, 'Retired: LSPD inbox notices removed Nov 2026 (delivery via ME form + share link)');
+            await progress.addStep('DM Requester', 'skip', 'LSPD inbox retired');
+            try { await dmClient.close(); } catch { /* isolated DM client cleanup best-effort ignored: retired step already recorded */ }
+            return;
+        }
+
+        // Resolve forum target for private pm_forum / web-forms
+        // deliveries (LSSD/SADCR/DAO/PHMC — LSPD retired above)
+        let pmForumBaseUrl = null;
+        let pmForumUser = null;
+        let pmForumPass = null;
+        if (deliveryForumKey) {
+            if (deliveryForumKey === 'lssd' || deliveryForumKey === 'sadcr' || deliveryForumKey === 'dao') {
+                pmForumBaseUrl = 'https://lssd.gta.world';
+                pmForumUser = process.env.FORUM_LSSD_USERNAME;
+                pmForumPass = process.env.FORUM_LSSD_PASSWORD;
+            } else {
+                pmForumBaseUrl = process.env.FORUM_BASE_URL || 'https://phmc.gta.world';
+                pmForumUser = process.env.FORUM_USERNAME;
+                pmForumPass = process.env.FORUM_PASSWORD;
+            }
+        }
+
+        try {
+            const isPmForumDelivery = isPrivateEntry && entry.pmForum && entry.pmRecipient && pmForumBaseUrl && pmForumUser && pmForumPass;
+            const isFormsDelivery = entry.formsAutopsy === true && !!entry.forumAccountUrl;
+
+            // Login to the target forum before composing the PM.
+            // The isolated client starts with no session cookies,
+            // so it must authenticate or phpBB will show the login page.
+            if (isPmForumDelivery || isFormsDelivery) {
+                await dmClient.login(pmForumUser, pmForumPass, { force: false, baseUrl: pmForumBaseUrl });
+            } else {
+                await dmClient.login(null, null, { force: false, baseUrl: process.env.FORUM_BASE_URL });
+            }
+
+            let dmTarget = '';
+            let dmBaseUrl = pmForumBaseUrl || process.env.FORUM_BASE_URL;
+
+            if (isFormsDelivery) {
+                // Web "Request Autopsy" — resolve the requester's
+                // forum account from the profile URL captured at
+                // submission, so the completion PM reaches the real
+                // requester instead of the bot (topic poster).
+                const profUser = await dmClient.resolveProfileUsername(entry.forumAccountUrl);
+                dmTarget = profUser || '';
+                if (!dmTarget) console.warn(`[AUTO-COMPLETE] Forms DM target unresolvable for ${entry.forumAccountUrl}`);
+                else console.log(`[AUTO-COMPLETE] Forms autopsy DM target: ${dmTarget} via ${dmBaseUrl}`);
+            } else if (isPmForumDelivery) {
+                // Private case — DM the explicit forum recipient.
+                dmTarget = entry.pmRecipient.trim();
+                console.log(`[AUTO-COMPLETE] Private case DM target: ${dmTarget} via ${pmForumBaseUrl}`);
+            } else {
+                // Resolve DM target from the forum topic poster FIRST.
+                // `requesterName` is a character name from the form data (e.g.
+                // "Cristian Fuentes") which is NOT the forum username. Only
+                // use the topic poster's forum username for the PM.
+                try {
+                    const forumUser = await client.getTopicPoster(entry.topicId, { baseUrl: process.env.FORUM_BASE_URL });
+                    dmTarget = forumUser || '';
+                } catch (lookupErr) {
+                    console.warn('[AUTO-COMPLETE] Topic poster lookup failed: ' + lookupErr.message);
+                }
+                if (!dmTarget) {
+                    // No usable poster — leave the target empty so the
+                    // unusable-target guard below records a skip (never
+                    // a failure, so the recovery sweep can't retry a
+                    // permanently unsendable DM forever).
+                    console.warn('[AUTO-COMPLETE] Topic poster not found — DM will be skipped');
+                }
+            }
+
+            // Placeholder recipients are skipped — as COMPLETED
+            // steps, never failures, so the recovery sweep
+            // can't retry a permanently unsendable DM.
+            if (isUnusableDmTarget(dmTarget)) {
+                await finishCompletionStep(key, 'dmSent', true, 'No valid DM target — skipped');
+                await progress.addStep('DM Requester', 'skip', 'No valid target');
+                return;
+            }
+            const dmSubject = buildDmSubject(entry);
+            // Shared-thread collection: ONE batched DM — every body
+            // with `--- BODY i/N ---` headers (chunked when over
+            // the 55k cap). Single-body path sends bbCode as before.
+            let dmPayloads = [bbCode];
+            if (sharedBatch && allCasesDone) {
+                const batch = buildBatchedBodiesPayload(massCasesVal || {});
+                dmPayloads = await chunkMassPayloadIfNeeded(batch.text);
+                console.log("[AUTO-COMPLETE] Shared collection — batched DM (" + batch.count + " bodies, " + dmPayloads.length + " part(s)) to " + dmTarget + " (isolated client)");
+            } else {
+                console.log("[AUTO-COMPLETE] Sending DM to " + dmTarget + " (isolated client)");
+            }
+            let r = { ok: false, reason: 'No payload' };
+            for (let pi = 0; pi < dmPayloads.length; pi++) {
+                const partSubject = dmPayloads.length > 1 ? `${dmSubject} (${pi + 1}/${dmPayloads.length})` : dmSubject;
+                r = await dmClient.sendPM(dmTarget, partSubject, dmPayloads[pi], { baseUrl: dmBaseUrl });
+                if (!r.ok) break;
+            }
+            await finishCompletionStep(key, 'dmSent', r.ok, r.ok ? 'DM sent to ' + dmTarget : (r.reason || 'Unknown'));
+            await progress.addStep('DM Requester', r.ok ? 'ok' : 'fail', r.ok ? dmTarget : (r.reason || 'Failed'));
+            if (!r.ok) stepFailed.DM = true;
+        } catch (e) {
+            await finishCompletionStep(key, 'dmSent', false, e.message);
+            await progress.addStep('DM Requester', 'fail', e.message);
+            stepFailed.DM = true;
+        } finally {
+            // Close the isolated DM client's context. Leaving it open
+            // leaked a renderer process per autopsy completion — same
+            // fix as the LSSD client above.
+            try { await dmClient.close(); } catch { /* isolated DM client cleanup best-effort ignored: DM result already recorded */ }
+        }
+    })());
+
+    // Requester Discord notification — retired with CASELINK
+    // (2026-11-09): the webhook only ever fired for
+    // CASELINK-posted requests, which no longer exist.
+    // Manual sends still go through /forward-autopsy-complete.
+    {
+        const skipWhy = isPrivateEntry ? 'Private case' : 'Requester webhook retired with CASELINK';
+        await finishCompletionStep(key, 'requesterWebhook', true, `${skipWhy} — webhook skipped`);
+        await progress.addStep('Requester Discord Notification', 'skip', skipWhy);
+    }
+
+    // Wait for all completion steps, then finalize
+    // Rejections are logged LOUDLY: a step promise that
+    // throws outside its own try (e.g. a TDZ slip) writes
+    // no step record and the retry sweep can't see it —
+    // that exact silence orphaned a DM step before.
+    const settled = await Promise.allSettled(stepPromises);
+    for (const s of settled) {
+        if (s.status === 'rejected') {
+            console.error('[AUTO-COMPLETE] Completion step promise rejected with no step record: ' + (s.reason?.message || s.reason || 'unknown'));
+            stepFailed.unrecorded = true;
+        }
+    }
+    const anyFailed = Object.keys(stepFailed).length > 0;
+    if (anyFailed) {
+        const failedList = Object.keys(stepFailed).join(', ');
+        await progress.addStep('Retry Scheduled', 'warn', `${failedList} — will auto-retry on next cycle`);
+    }
+    await progress.finalize(anyFailed ? 'failed' : 'complete');
+    // Flip the single-V2 assignment panel (if one was posted)
+    // to its basic completed summary — best-effort, never
+    // disturbs the completion itself. Reads Firebase truth
+    // so undelivered sends render as pending, not asserted.
+    try {
+        const { completeSinglePanel } = await import('./singlePanelV2.js');
+        await completeSinglePanel(db, state.discordClient, { requestTopicId: key, caseIdx }).catch(() => {});
+    } catch { /* panel flip best-effort ignored: completion itself already persisted */ }
+}
+
+/**
  * Handle an Autopsy report — search Case Management forum (f=266) by decedent name
  * and reply to the case thread with the autopsy BBCode.
  * Dry-run by default for safety — set AUTOPSY_DRY_RUN=false in .env to enable live posting.
@@ -1256,7 +1774,6 @@ export async function handleAutopsyReply(report) {
         const completeUrl = result.edited && reportData.deployUrl ? reportData.deployUrl : result.url;
         const completed = await markReportComplete(db, authorId, key, label, 'autopsy-reply', completeUrl);
         if (completed) {
-            let completedTopicId = null;
             try {
                 const ooc = (reportData.data?.decedentOOC || "").trim();
                 const name = (reportData.data?.decedentName || "").trim();
@@ -1396,491 +1913,10 @@ export async function handleAutopsyReply(report) {
                 }
 
                     for (const { key, entry, ref } of entries) {
-                        completedTopicId = key;
-                        // Multi-decedent records: use the per-case record for
-                        // identity/state so each case completes independently.
-                        const caseRec = entry._caseRec || null;
-                        const caseIdx = entry._caseIdx ?? null;
-
-                        // Private cases (confidential autopsies) never crosspost to LSPD/LSSD.
-                        const isPrivateEntry = entry.isPrivate === true;
-
-                        console.log('[AUTO-COMPLETE] Marking autopsy request as completed in Firebase');
-                        const isMulti = caseRec != null;
-                        let allCasesDone = true;
-                        let massCasesVal = null; // fresh cases/<idx> map for batched payloads below
-                        if (isMulti) {
-                            // Per-case completion — the request stays open until
-                            // every decedent's case has completed.
-                            // This body's own f=266 reply identity lands here too
-                            // (per-body replyPostId/replyUrl inside the shared
-                            // thread); other bodies' rows are never touched.
-                            const ownBody = massBodyCtx && massBodyCtx.rkey === key && massBodyCtx.ci === caseIdx;
-                            await ref.child(`cases/${caseIdx}`).update({
-                                completedAt: new Date().toISOString(),
-                                completedBbCode: bbCode,
-                                // Portal identity per body: the collection-level
-                                // keys only land when the LAST body finishes, so
-                                // a per-body ME-form retry had nothing to read
-                                // (Nov 2026 — #10493 filed no DRDB form at all).
-                                reportAuthorId: portalReportAuthor,
-                                reportKey: portalReportKey,
-                                ...(ownBody && f266ReplyPostId ? { replyPostId: f266ReplyPostId } : {}),
-                                ...(ownBody && f266ReplyUrl ? { replyUrl: f266ReplyUrl } : {}),
-                            });
-                            const casesSnap = await ref.child('cases').once('value');
-                            massCasesVal = casesSnap.val() || {};
-                            allCasesDone = Object.values(massCasesVal).every(c => c.completedAt);
-                            const doneCount = Object.values(massCasesVal).filter(c => c.completedAt).length;
-                            const totalCount = Object.values(massCasesVal).length;
-                            console.log(`[MASS] #${key} BODY ${Number(caseIdx) + 1}/${totalCount} DONE: ${caseRec?.name || '?'} ((${caseRec?.oocName || '?'})) by ${caseRec?.assignedTo || entry.assignedTo || '?'} — collection ${doneCount}/${totalCount}${allCasesDone ? ' — ALL COMPLETE, batched send follows' : ' (external sends deferred)'}`);
-                            if (allCasesDone) {
-                                // Portal identity: retries and notices link the
-                                // filed autopsy report — persist its address
-                                // (captured above, never the topic id).
-                                await ref.update({ completedAt: new Date().toISOString(), completedBbCode: bbCode, reportAuthorId: portalReportAuthor, reportKey: portalReportKey });
-                                console.log('[AUTO-COMPLETE] All decedent cases complete — request marked completed');
-                                // Retire the mass panel(s) now that there is
-                                // nothing left to press them for (best-effort —
-                                // rows disable, Firebase refs cleared). Both
-                                // generations retire; only the posted one hits.
-                                try {
-                                    const { retireMassPanel } = await import('./massAssignmentPanel.js');
-                                    await retireMassPanel(db, state.discordClient, key).catch(() => {});
-                                    const { retireMassPanelV2 } = await import('./massPanelV2.js');
-                                    await retireMassPanelV2(db, state.discordClient, key).catch(() => {});
-                                } catch { /* panel retire best-effort ignored: completion itself already persisted */ }
-                            }
-                        } else {
-                            // Portal identity (see above).
-                            await ref.update({ completedAt: new Date().toISOString(), completedBbCode: bbCode, reportAuthorId: portalReportAuthor, reportKey: portalReportKey });
-                        }
-                        console.log("[AUTO] [OK] Marked autopsy-requested #" + key + " as completed");
-
-                        // Decrement the ME's active case count in the rotation tracker.
-                        // Per-body ME only (caseRec.assignedTo) — other bodies'
-                        // assignments in a shared-thread collection are untouched.
-                        const completingMe = caseRec?.assignedTo || entry.assignedTo;
-                        if (completingMe) {
-                            clearAssignment(db, completingMe, key).catch(err => {
-                                console.warn(`[AUTO-COMPLETE] rotation tracking error: ${err.message}`);
-                            });
-                        }
-
-                        // ── Consolidated progress embed (one self-updating message per entry) ──
-                        const caseName = caseRec?.name || caseRec?.oocName || entry.name || entry.oocName || key;
-                        const progress = new DeployProgressEmbed(state.discordClient, process.env.BOT_LOG_CHANNEL_ID, entry.appBuild);
-                        await progress.start(`Autopsy Completion — ${caseName}`);
-
-                        const requesterName = entry.parsed?.requesterName || "Requesting Party";
-                        const caseTitle = entry.caseUrl || entry.title || "Autopsy Case";
-                        const stepPromises = [];
-                        const stepFailed = {};
-
-                        // Save the report BBCode + OOC name so retryFailedLssdCrossposts /
-                        // the force script can re-post if these steps fail or are skipped.
-                        // Per-topic multi records scope this to the body's own case so
-                        // body 2 never overwrites body 1's stored report.
-                        if (state.dbRef) {
-                            const caseScoped = isMulti && !isSharedThreadCollection(entry) && caseIdx !== null;
-                            const bbScope = caseScoped ? `autopsy-requested/${key}/cases/${caseIdx}` : `autopsy-requested/${key}`;
-                            state.dbRef.child(bbScope).update({
-                                lssdCrosspostBbCode: bbCode,
-                                lssdCrosspostOoc: (caseScoped ? caseRec?.oocName : entry.oocName) || reportData.data?.decedentOOC || '',
-                            }).catch(() => {});
-                        }
-
-                        // ── Agency completion + report — posts FIRST for registry-faction cases ──
-                        // The combined reply (completion notice + full report) goes out to the
-                        // requesting faction's OWN subforum (LSSD f=2263 / SADCR f=2328 /
-                        // DAO f=2331 — all on lssd.gta.world) before the PHMC completion notice
-                        // so its topic URL can be embedded in the f=265 reply below.
-                        const completionFaction = isPrivateEntry
-                            ? 'private'
-                            : (String(entry.faction || '').toLowerCase()
-                                || (/\[(lssd|lspd|sadcr|dao)\]/i.exec(entry.title || '') || [])[1]?.toLowerCase()
-                                || null);
-                        const completionAgencyCfg = isAgencyFaction(completionFaction)
-                            ? getAgencyForum(completionFaction)
-                            : null;
-                        const completionFx = completionAgencyCfg ? completionFaction.toLowerCase() : 'lssd';
-                        let completionBb = buildCompletionBb(caseTitle, requesterName, { faction: completionFaction, formsAutopsy: entry.formsAutopsy });
-                        // Shared-thread mass collection: the agency combined reply
-                        // fires ONCE with every body (array input) when the last
-                        // body completes; partials defer so no premature singles
-                        // go out. One completion URL set per collection (top level).
-                        const sharedBatch = isMulti && isSharedThreadCollection(entry);
-                        let agencyBodies = null;
-                        if (sharedBatch && allCasesDone) {
-                            const batch = buildBatchedBodiesPayload(massCasesVal || {});
-                            agencyBodies = Object.keys(massCasesVal || {}).filter((k) => /^\d+$/.test(k)).map(Number).sort((a, b) => a - b).map((i) => ({
-                                name: massCasesVal[i]?.name || '',
-                                oocName: massCasesVal[i]?.oocName || '',
-                                bbCode: massCasesVal[i]?.completedBbCode || '',
-                            }));
-                            console.log(`[AUTO-COMPLETE] Shared collection — batched agency reply (${batch.count} bodies)`);
-                        }
-                        let agencyCompletionUrl = null;
-                        if (!isPrivateEntry && sharedBatch && !allCasesDone) {
-                            await startCompletionStep(key, 'lssdCombinedReply', 'Deferred — collection has pending bodies');
-                            await finishCompletionStep(key, 'lssdCombinedReply', true, 'Deferred — not all bodies complete');
-                            await progress.addStep('Agency Completion + Report', 'ok', 'Deferred until all bodies complete');
-                        } else if (!isPrivateEntry) {
-                            const caseScoped = isMulti && !isSharedThreadCollection(entry) && caseIdx !== null;
-                            const lssdRes = await postLssdCombinedReply({
-                                key, entry, reportData, completionBb, bbCode, bodies: agencyBodies, progress, stepFailed, caseIdx,
-                            });
-                            agencyCompletionUrl = lssdRes.url;
-                            if (lssdRes.ok && agencyCompletionUrl && state.dbRef) {
-                                const urlScope = caseScoped ? `autopsy-requested/${key}/cases/${caseIdx}` : `autopsy-requested/${key}`;
-                                await state.dbRef.child(urlScope).update({
-                                    [`${completionFx}CompletionUrl`]: agencyCompletionUrl,
-                                    [`${completionFx}CrosspostStatus`]: 'completed',
-                                    [`${completionFx}CrosspostedAt`]: new Date().toISOString(),
-                                }).catch(() => {});
-                            }
-                            if (agencyCompletionUrl) completionBb = buildCompletionBb(caseTitle, requesterName, { faction: completionFaction, lssdUrl: agencyCompletionUrl, formsAutopsy: entry.formsAutopsy });
-                        } else {
-                            await finishCompletionStep(key, 'lssdCombinedReply', true, 'Private case — agency crosspost skipped');
-                            await progress.addStep('Agency Completion + Report', 'ok', 'Skipped (private case)');
-                        }
-
-                        // ── PHMC completion reply ──
-                        // Runs after the LSSD post, carrying the direct LSSD link when one was posted.
-                        // Multi-decedent requests defer the "COMPLETED" notice until EVERY
-                        // decedent's case is done, so the requester never sees a premature
-                        // "We have completed the autopsy investigation" for an open request.
-                        await progress.addStep('PHMC Reply', 'pending');
-                        stepPromises.push((async () => {
-                            const stepName = 'phmcCompletionReply';
-                            // Private cases have no public request topic — entry.topicId
-                            // is the f=266 case topic, so there is nothing to reply to
-                            // here (the report itself is already the case-thread reply).
-                            if (isPrivateEntry) {
-                                await finishCompletionStep(key, stepName, true, 'Private case — no public request topic');
-                                await progress.addStep('PHMC Reply', 'skip', 'Confidential — no public post');
-                                return;
-                            }
-                            if (isMulti && !allCasesDone) {
-                                await startCompletionStep(key, stepName, 'Deferred — request has pending decedents');
-                                await finishCompletionStep(key, stepName, true, 'Deferred — not all decedent cases complete');
-                                await progress.addStep('PHMC Reply', 'ok', 'Deferred until all decedents complete');
-                                return;
-                            }
-                            await startCompletionStep(key, stepName, 'Reply to #' + entry.topicId);
-                            try {
-                                // Shared-thread collection: the public request-thread
-                                // reply is the SINGLE default completion notice —
-                                // no per-body repetition, no report links. Full
-                                // reports travel via DM + case thread.
-                                let payloads = [completionBb];
-                                if (sharedBatch && allCasesDone) {
-                                    console.log(`[AUTO-COMPLETE] Shared collection — single completion notice`);
-                                }
-                                let r = null;
-                                let firstR = null;
-                                for (let pi = 0; pi < payloads.length; pi++) {
-                                    // Edit-in-place only for the single-part case;
-                                    // multi-part batches post fresh parts.
-                                    r = payloads.length === 1
-                                        ? await postOrEditReply(client, {
-                                            topicId: entry.topicId,
-                                            forumId: AUTOPSY_REQUEST_FORUM_ID,
-                                            bbCode: payloads[pi],
-                                            existingPostId: entry.phmcCompletionReplyPostId || null,
-                                            logTag: 'PHMC-COMPLETION',
-                                        })
-                                        : await client.replyToTopic(entry.topicId, AUTOPSY_REQUEST_FORUM_ID, payloads[pi], { dryRun: false });
-                                    if (!firstR) firstR = r;
-                                    if (!r.ok) break;
-                                }
-                                r = r || { ok: false, reason: 'No payload' };
-                                const skipped = r.topicMissing === true;
-                                // Persist the reply post id so a future retry edits
-                                // instead of posting a duplicate completion notice.
-                                if (r.ok && state.dbRef) {
-                                    const replyPostId = extractReplyPostId((firstR || r).url);
-                                    if (replyPostId) {
-                                        await state.dbRef.child(`autopsy-requested/${key}`).update({
-                                            phmcCompletionReplyPostId: replyPostId,
-                                            phmcCompletionReplyUrl: (firstR || r).url || null,
-                                        }).catch(() => {});
-                                    }
-                                }
-                                await finishCompletionStep(key, stepName, r.ok || skipped, skipped ? 'Request topic #' + entry.topicId + ' no longer exists — nothing to reply to' : (r.ok ? 'Reply posted to #' + entry.topicId : (r.reason || 'Unknown')));
-                                await progress.addStep('PHMC Reply', r.ok || skipped ? 'ok' : 'fail', skipped ? 'Topic gone' : (r.ok ? '#' + entry.topicId : (r.reason || 'Failed')));
-                                if (!r.ok && !skipped) stepFailed.PHMC = true;
-                            } catch (e) {
-                                await finishCompletionStep(key, stepName, false, e.message);
-                                await progress.addStep('PHMC Reply', 'fail', e.message);
-                                stepFailed.PHMC = true;
-                            }
-                        })());
-                        // LSSD cross-post + DM handled as completion steps below (in parallel).
-
-                        // ── LSPD crosspost step (retired Nov 2026 — dead board) ──
-                        // Historic entries may still carry a detection-time
-                        // lspdTopicId; the gate keeps working via isLspdCase.
-                        const lspdTopicId = entry.lspdTopicId || null;
-                        // Faction is determined by the REQUEST (entry.faction / [LSPD] tag) — the
-                        // report's department field is only a hint for requests with no clear tag.
-                        const lspdFaction = (entry.faction || '').toLowerCase();
-                        const lspdTitleTag = (/\[(lssd|lspd)\]/i.exec(entry.title || '') || [])[1]?.toLowerCase() || '';
-                        const lspdDept = (typeof reportData?.data?.department === 'object'
-                            ? (reportData.data.department.label || reportData.data.department.value || '')
-                            : (reportData?.data?.department || '')).toLowerCase();
-                        const isLssdEntry = lspdFaction === 'lssd' || lspdTitleTag === 'lssd';
-                        const isLspdCase = lspdFaction === 'lspd' || lspdTitleTag === 'lspd'
-                            || (!isLssdEntry && (lspdDept.includes('lspd') || lspdDept.includes('police')));
-                        if (isPrivateEntry) {
-                            await finishCompletionStep(completedTopicId, 'lspdCrosspost', true, 'Private case — LSPD crosspost skipped');
-                            await progress.addStep('LSPD Crosspost', 'ok', 'Skipped (private case)');
-                        } else if (sharedBatch && !allCasesDone) {
-                            await startCompletionStep(completedTopicId, 'lspdCrosspost', 'Deferred — collection has pending bodies');
-                            await finishCompletionStep(completedTopicId, 'lspdCrosspost', true, 'Deferred — not all bodies complete');
-                            await progress.addStep('LSPD Crosspost', 'ok', 'Deferred until all bodies complete');
-                        } else if (lspdTopicId || isLspdCase) {
-                            // Inbox retirement (Nov 2026): LSPD takes no inbox
-                            // notices — their portal replaced them. Delivery
-                            // runs via the ME liaison form step below plus the
-                            // share link. Step name kept so dashboards and the
-                            // retry sweep keep keying on it.
-                            const stepName = 'lspdCrosspost';
-                            await startCompletionStep(completedTopicId, stepName, 'Inbox retired — no LSPD notice sent');
-                            await finishCompletionStep(completedTopicId, stepName, true, 'Retired: LSPD inbox notices removed Nov 2026 (delivery via ME form + share link)');
-                            await progress.addStep('LSPD Crosspost', 'skip', 'Inbox retired');
-                        } else {
-                            await finishCompletionStep(completedTopicId, 'lspdCrosspost', true, 'No LSPD topic ID (not an LSPD case)');
-                        }
-
-                        // ── 3b. LSPD Medical Examiner liaison form ──
-                        // Files the portal medical-examiner-case-submission form
-                        // for LSPD autopsies. Same two-phase step tracking as the
-                        // notice above; dry-run default verifies only. New step
-                        // name (lspdMedicalExaminerForm) — existing keys untouched.
-                        // Private LSPD cases DO file here: DRDB is their only
-                        // delivery route (inbox notices retired Nov 2026). Private
-                        // cases from other agencies still skip it.
-                        //
-                        // Shared mass collections file ONE form PER BODY, keyed
-                        // `lspdMedicalExaminerForm@<caseIdx>`. The old
-                        // collection-level deferral waited for the last body and
-                        // then only the LAST report was in hand, so a 3-body
-                        // collection produced ZERO DRDB records (live: #10493).
-                        const privateLspdDelivery = isPrivateEntry && (entry.deliveryDRDB === true || isLspdCase);
-                        const meStepName = meFormStepName(sharedBatch, caseIdx);
-                        if (isPrivateEntry && !privateLspdDelivery) {
-                            await finishCompletionStep(completedTopicId, meStepName, true, 'Private case — not an LSPD DRDB delivery');
-                            await progress.addStep('LSPD ME Form', 'ok', 'Skipped (private, non-LSPD)');
-                        } else if (lspdTopicId || isLspdCase || privateLspdDelivery) {
-                            await progress.addStep('LSPD ME Form', 'pending');
-                            stepPromises.push((async () => {
-                                await startCompletionStep(completedTopicId, meStepName, 'ME liaison form');
-                                try {
-                                    const r = await runMedicalExaminerFormStep({
-                                        entry,
-                                        // Per body: the request names the decedent,
-                                        // the report may not (a placeholder name or a
-                                        // PK/CK marker in the OOC slot).
-                                        reportData: resolveBodyFilingData(reportData, caseRec),
-                                        caseNum: caseRec?.caseNum || entry.caseNum || '',
-                                        requestLink: entry.caseUrl || entry.topicUrl || '',
-                                        meName: completingMe || '',
-                                    });
-                                    await finishCompletionStep(completedTopicId, meStepName, r.ok, r.detail);
-                                    await progress.addStep('LSPD ME Form', r.ok ? 'ok' : 'fail', r.detail);
-                                    if (!r.ok) stepFailed.LSPD = true;
-                                } catch (e) {
-                                    console.error('[AUTO-COMPLETE] LSPD ME form error: ' + e.message);
-                                    await finishCompletionStep(completedTopicId, meStepName, false, e.message);
-                                    await progress.addStep('LSPD ME Form', 'fail', e.message);
-                                    stepFailed.LSPD = true;
-                                }
-                            })());
-                        } else {
-                            await finishCompletionStep(completedTopicId, meStepName, true, 'No LSPD topic ID (not an LSPD case)');
-                        }
-
-                        // ── 4. DM the requester on its own isolated client ──
-                        // For private cases with pm_forum, DM goes to pmRecipient on the
-                        // configured forum (LSPD/LSSD/PHMC). Otherwise the standard flow
-                        // resolves the PHMC topic poster as the DM target.
-                        await progress.addStep('DM Requester', 'pending');
-                        stepPromises.push((async () => {
-                            const dmClient = createIsolatedClient('dm');
-
-                            // Forum key first: the portal branch below reads it,
-                            // and const-declaring it later would TDZ-throw here.
-                            const deliveryForumKey = String(
-                                (isPrivateEntry && entry.pmForum) ? entry.pmForum
-                                : (entry.formsAutopsy === true ? (entry.agencyForum || 'phmc') : '')
-                            ).toLowerCase();
-
-                            // Multi-decedent requests defer the DM until every decedent
-                            // is done — no premature "completed" DM for an open request.
-                            if (isMulti && !allCasesDone) {
-                                await progress.addStep('DM Requester', 'ok', 'Deferred until all decedents complete');
-                                try { await dmClient.close(); } catch { /* isolated DM client cleanup best-effort ignored: deferred step already recorded */ }
-                                return;
-                            }
-
-                            // Inbox retirement (Nov 2026): LSPD-targeted DMs are
-                            // skipped — LSPD takes no inbox notices (their
-                            // portal replaced them) and its phpBB board is
-                            // dead, so phpBB PMs there are dead too. Covers
-                            // private pmForum=lspd and web-forms
-                            // agencyForum=lspd. All other forums keep the
-                            // phpBB PM path below untouched.
-                            if (deliveryForumKey === 'lspd') {
-                                await finishCompletionStep(key, 'dmSent', true, 'Retired: LSPD inbox notices removed Nov 2026 (delivery via ME form + share link)');
-                                await progress.addStep('DM Requester', 'skip', 'LSPD inbox retired');
-                                try { await dmClient.close(); } catch { /* isolated DM client cleanup best-effort ignored: retired step already recorded */ }
-                                return;
-                            }
-
-                            // Resolve forum target for private pm_forum / web-forms
-                            // deliveries (LSSD/SADCR/DAO/PHMC — LSPD retired above)
-                            let pmForumBaseUrl = null;
-                            let pmForumUser = null;
-                            let pmForumPass = null;
-                            if (deliveryForumKey) {
-                                if (deliveryForumKey === 'lssd' || deliveryForumKey === 'sadcr' || deliveryForumKey === 'dao') {
-                                    pmForumBaseUrl = 'https://lssd.gta.world';
-                                    pmForumUser = process.env.FORUM_LSSD_USERNAME;
-                                    pmForumPass = process.env.FORUM_LSSD_PASSWORD;
-                                } else {
-                                    pmForumBaseUrl = process.env.FORUM_BASE_URL || 'https://phmc.gta.world';
-                                    pmForumUser = process.env.FORUM_USERNAME;
-                                    pmForumPass = process.env.FORUM_PASSWORD;
-                                }
-                            }
-
-                            try {
-                                const isPmForumDelivery = isPrivateEntry && entry.pmForum && entry.pmRecipient && pmForumBaseUrl && pmForumUser && pmForumPass;
-                                const isFormsDelivery = entry.formsAutopsy === true && !!entry.forumAccountUrl;
-
-                                // Login to the target forum before composing the PM.
-                                // The isolated client starts with no session cookies,
-                                // so it must authenticate or phpBB will show the login page.
-                                if (isPmForumDelivery || isFormsDelivery) {
-                                    await dmClient.login(pmForumUser, pmForumPass, { force: false, baseUrl: pmForumBaseUrl });
-                                } else {
-                                    await dmClient.login(null, null, { force: false, baseUrl: process.env.FORUM_BASE_URL });
-                                }
-
-                                let dmTarget = '';
-                                let dmBaseUrl = pmForumBaseUrl || process.env.FORUM_BASE_URL;
-
-                                if (isFormsDelivery) {
-                                    // Web "Request Autopsy" — resolve the requester's
-                                    // forum account from the profile URL captured at
-                                    // submission, so the completion PM reaches the real
-                                    // requester instead of the bot (topic poster).
-                                    const profUser = await dmClient.resolveProfileUsername(entry.forumAccountUrl);
-                                    dmTarget = profUser || '';
-                                    if (!dmTarget) console.warn(`[AUTO-COMPLETE] Forms DM target unresolvable for ${entry.forumAccountUrl}`);
-                                    else console.log(`[AUTO-COMPLETE] Forms autopsy DM target: ${dmTarget} via ${dmBaseUrl}`);
-                                } else if (isPmForumDelivery) {
-                                    // Private case — DM the explicit forum recipient.
-                                    dmTarget = entry.pmRecipient.trim();
-                                    console.log(`[AUTO-COMPLETE] Private case DM target: ${dmTarget} via ${pmForumBaseUrl}`);
-                                } else {
-                                    // Resolve DM target from the forum topic poster FIRST.
-                                    // `requesterName` is a character name from the form data (e.g.
-                                    // "Cristian Fuentes") which is NOT the forum username. Only
-                                    // use the topic poster's forum username for the PM.
-                                    try {
-                                        const forumUser = await client.getTopicPoster(entry.topicId, { baseUrl: process.env.FORUM_BASE_URL });
-                                        dmTarget = forumUser || '';
-                                    } catch (lookupErr) {
-                                        console.warn('[AUTO-COMPLETE] Topic poster lookup failed: ' + lookupErr.message);
-                                    }
-                                    if (!dmTarget) {
-                                        // No usable poster — leave the target empty so the
-                                        // unusable-target guard below records a skip (never
-                                        // a failure, so the recovery sweep can't retry a
-                                        // permanently unsendable DM forever).
-                                        console.warn('[AUTO-COMPLETE] Topic poster not found — DM will be skipped');
-                                    }
-                                }
-
-                                // Placeholder recipients are skipped — as COMPLETED
-                                // steps, never failures, so the recovery sweep
-                                // can't retry a permanently unsendable DM.
-                                if (isUnusableDmTarget(dmTarget)) {
-                                    await finishCompletionStep(key, 'dmSent', true, 'No valid DM target — skipped');
-                                    await progress.addStep('DM Requester', 'skip', 'No valid target');
-                                    return;
-                                }
-                                const dmSubject = buildDmSubject(entry);
-                                // Shared-thread collection: ONE batched DM — every body
-                                // with `--- BODY i/N ---` headers (chunked when over
-                                // the 55k cap). Single-body path sends bbCode as before.
-                                let dmPayloads = [bbCode];
-                                if (sharedBatch && allCasesDone) {
-                                    const batch = buildBatchedBodiesPayload(massCasesVal || {});
-                                    dmPayloads = await chunkMassPayloadIfNeeded(batch.text);
-                                    console.log("[AUTO-COMPLETE] Shared collection — batched DM (" + batch.count + " bodies, " + dmPayloads.length + " part(s)) to " + dmTarget + " (isolated client)");
-                                } else {
-                                    console.log("[AUTO-COMPLETE] Sending DM to " + dmTarget + " (isolated client)");
-                                }
-                                let r = { ok: false, reason: 'No payload' };
-                                for (let pi = 0; pi < dmPayloads.length; pi++) {
-                                    const partSubject = dmPayloads.length > 1 ? `${dmSubject} (${pi + 1}/${dmPayloads.length})` : dmSubject;
-                                    r = await dmClient.sendPM(dmTarget, partSubject, dmPayloads[pi], { baseUrl: dmBaseUrl });
-                                    if (!r.ok) break;
-                                }
-                                await finishCompletionStep(key, 'dmSent', r.ok, r.ok ? 'DM sent to ' + dmTarget : (r.reason || 'Unknown'));
-                                await progress.addStep('DM Requester', r.ok ? 'ok' : 'fail', r.ok ? dmTarget : (r.reason || 'Failed'));
-                                if (!r.ok) stepFailed.DM = true;
-                            } catch (e) {
-                                await finishCompletionStep(key, 'dmSent', false, e.message);
-                                await progress.addStep('DM Requester', 'fail', e.message);
-                                stepFailed.DM = true;
-                            } finally {
-                                // Close the isolated DM client's context. Leaving it open
-                                // leaked a renderer process per autopsy completion — same
-                                // fix as the LSSD client above.
-                                try { await dmClient.close(); } catch { /* isolated DM client cleanup best-effort ignored: DM result already recorded */ }
-                            }
-                        })());
-
-                        // Requester Discord notification — retired with CASELINK
-                        // (2026-11-09): the webhook only ever fired for
-                        // CASELINK-posted requests, which no longer exist.
-                        // Manual sends still go through /forward-autopsy-complete.
-                        {
-                            const skipWhy = isPrivateEntry ? 'Private case' : 'Requester webhook retired with CASELINK';
-                            await finishCompletionStep(key, 'requesterWebhook', true, `${skipWhy} — webhook skipped`);
-                            await progress.addStep('Requester Discord Notification', 'skip', skipWhy);
-                        }
-
-// Wait for all completion steps, then finalize
-                        // Rejections are logged LOUDLY: a step promise that
-                        // throws outside its own try (e.g. a TDZ slip) writes
-                        // no step record and the retry sweep can't see it —
-                        // that exact silence orphaned a DM step before.
-                        const settled = await Promise.allSettled(stepPromises);
-                        for (const s of settled) {
-                            if (s.status === 'rejected') {
-                                console.error('[AUTO-COMPLETE] Completion step promise rejected with no step record: ' + (s.reason?.message || s.reason || 'unknown'));
-                                stepFailed.unrecorded = true;
-                            }
-                        }
-                        const anyFailed = Object.keys(stepFailed).length > 0;
-                        if (anyFailed) {
-                            const failedList = Object.keys(stepFailed).join(', ');
-                            await progress.addStep('Retry Scheduled', 'warn', `${failedList} — will auto-retry on next cycle`);
-                        }
-                        await progress.finalize(anyFailed ? 'failed' : 'complete');
-                        // Flip the single-V2 assignment panel (if one was posted)
-                        // to its basic completed summary — best-effort, never
-                        // disturbs the completion itself. Reads Firebase truth
-                        // so undelivered sends render as pending, not asserted.
-                        try {
-                            const { completeSinglePanel } = await import('./singlePanelV2.js');
-                            await completeSinglePanel(db, state.discordClient, { requestTopicId: key, caseIdx }).catch(() => {});
-                        } catch { /* panel flip best-effort ignored: completion itself already persisted */ }
+                        await releaseAutopsyEntry({
+                            db, client, key, entry, ref, reportData, bbCode, massBodyCtx,
+                            f266ReplyPostId, f266ReplyUrl, portalReportAuthor, portalReportKey,
+                        });
                     }
 
             } catch (e) { console.warn("[AUTO] Completion marker error:", e.message); }
