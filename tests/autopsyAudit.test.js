@@ -11,6 +11,7 @@ import {
     bodyAuditStatus,
     collectionAudit,
     collectionAuditState,
+    auditReleaseBlocker,
     auditChannelId,
     normalizeAuditState,
     buildAuditCustomId,
@@ -166,8 +167,47 @@ describe('collectionAuditState (request-level rollup)', () => {
     });
 });
 
-describe('auditChannelId', () => {
-    it('selects the live and shadow channels', () => {
+describe('auditReleaseBlocker', () => {
+    const approved = { completedAt: 'x', auditState: 'approved', audit: { decidedAt: '2026-11-30T01:00:00Z', bbCodeUpdatedAt: Date.parse('2026-11-30T00:00:00Z') } };
+
+    it('allows an approved record', () => {
+        expect(auditReleaseBlocker({ record: approved })).toBeNull();
+    });
+
+    it('refuses pending, changes, rejected and cancelled', () => {
+        expect(auditReleaseBlocker({ record: { completedAt: 'x' } })).toBe('not_approved');
+        expect(auditReleaseBlocker({ record: { completedAt: 'x', auditState: 'changes_requested' } })).toBe('not_approved');
+        expect(auditReleaseBlocker({ record: { completedAt: 'x', auditState: 'rejected' } })).toBe('not_approved');
+        expect(auditReleaseBlocker({ record: { completedAt: 'x', auditState: 'cancelled' } })).toBe('cancelled');
+    });
+
+    it('refuses a decision older than the audited BBCode', () => {
+        const stale = {
+            completedAt: 'x', auditState: 'approved',
+            audit: { decidedAt: '2026-11-30T00:00:00Z', bbCodeUpdatedAt: Date.parse('2026-11-30T01:00:00Z') },
+        };
+        expect(auditReleaseBlocker({ record: stale })).toBe('stale_version');
+    });
+
+    it('requires the whole collection to be resolved', () => {
+        const collection = {
+            0: approved,
+            1: { completedAt: 'x' },
+        };
+        expect(auditReleaseBlocker({ record: approved, collection, scope: 'collection' })).toBe('collection_not_resolved');
+        expect(auditReleaseBlocker({ record: approved, collection, scope: 'body' })).toBeNull();
+    });
+
+    it('allows a resolved collection (approved + cancelled)', () => {
+        const collection = {
+            0: approved,
+            1: { completedAt: 'x', auditState: 'cancelled' },
+        };
+        expect(auditReleaseBlocker({ record: approved, collection, scope: 'collection' })).toBeNull();
+    });
+});
+
+describe('auditChannelId', () => {    it('selects the live and shadow channels', () => {
         const live = process.env.AUTOPSY_AUDIT_CHANNEL_ID;
         const shadow = process.env.AUTOPSY_AUDIT_SHADOW_CHANNEL_ID;
         delete process.env.AUTOPSY_AUDIT_CHANNEL_ID;

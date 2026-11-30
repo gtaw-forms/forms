@@ -76,10 +76,11 @@ const buildAssignmentEntries = (data) => {
                     // sentence is only the fallback.
                     deathType: collapseDeathType(c.deathType) || collapseDeathType(v.parsed?.deathType) || '',
                     // Audit state may be per body; the request-level value is
-                    // only the fallback.
-                    auditState: c.auditState || v.auditState || '',
-                    audit: c.audit || v.audit || null,
-                    approvedAt: c.approvedAt || v.approvedAt || null,
+                    // only a fallback for a SUBMITTED body (an unsubmitted body
+                    // must not inherit the collection rollup and read "awaiting").
+                    auditState: c.auditState || (c.completedAt ? v.auditState : '') || '',
+                    audit: c.audit || (c.completedAt ? v.audit : null) || null,
+                    approvedAt: c.approvedAt || (c.completedAt ? v.approvedAt : null) || null,
                     completedAt: c.completedAt || null,
                     deployStatus: c.deployStatus || v.deployStatus || null,
                     // Mass bodies carry their own DOD/TOD/location on cases/<i>

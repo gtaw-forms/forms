@@ -151,8 +151,30 @@ export function collectionAuditState(cases = {}) {
     return 'pending';
 }
 
-export function statusLabel(status) {
-    return STATUS_LABELS[status] || STATUS_LABELS.pending;
+/**
+ * Why a release cannot run, or null when it can.
+ * @param {object} record - the single case or the `cases/<idx>` body
+ * @param {object|null} collection - the full cases map for scope 'collection'
+ * @param {'body'|'collection'} scope
+ * @returns {null|'cancelled'|'not_approved'|'stale_version'|'collection_not_resolved'}
+ */
+export function auditReleaseBlocker({ record = {}, collection = null, scope = 'collection' } = {}) {
+    const status = bodyAuditStatus(record);
+    if (status === 'cancelled') return 'cancelled';
+    if (status !== 'approved') return 'not_approved';
+    const decidedAt = record.audit?.decidedAt || record.approvedAt;
+    const bbAt = record.audit?.bbCodeUpdatedAt;
+    if (bbAt && decidedAt && new Date(decidedAt).getTime() < new Date(bbAt).getTime()) {
+        return 'stale_version';
+    }
+    if (scope === 'collection' && collection) {
+        const rollup = collectionAudit(collection);
+        if (!rollup.allResolved) return 'collection_not_resolved';
+    }
+    return null;
+}
+
+export function statusLabel(status) {    return STATUS_LABELS[status] || STATUS_LABELS.pending;
 }
 
 /** `audit_s_<topic>_<round>_<action>` or `audit_b_<topic>_<idx>_<round>_<action>`. */

@@ -25,7 +25,7 @@ import { COMPLETION_TEMPLATE, buildCompletionBb } from './completionTemplate.js'
 import { isNonIdentityPlaceholder } from './doePlaceholders.js';
 import { isUnusableDmTarget, nameFallbackVerdict } from './autopsyCompletionGuards.js';
 import { isAutopsyDevTesting } from './autopsyDevTesting.js';
-import { auditMode, collectionAuditState } from './autopsyAudit.js';
+import { auditMode, collectionAuditState, auditReleaseBlocker, bodyAuditStatus } from './autopsyAudit.js';
 
 // ── Constants ──
 export const CASE_MGMT_FORUM_ID = 266;
@@ -816,11 +816,18 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
     // pipeline is unchanged; live waits for a supervisor.
     const auditNow = new Date().toISOString();
     const auditState = mode === 'live' ? 'pending' : (mode === 'off' ? 'approved' : null);
+    const prevAudit = caseRec?.audit || entry.audit || {};
+    const prevState = caseRec?.auditState || entry.auditState || '';
+    const prevRound = Number(prevAudit.round) || 1;
+    // A re-save after CHANGES NEEDED starts a new round; anything else keeps the
+    // existing round (a retry of the same submission must not bump it).
+    const nextRound = prevState === 'changes_requested' ? prevRound + 1 : prevRound;
     const auditUpdate = auditState ? {
         auditState,
         audit: {
+            ...prevAudit,
             state: auditState,
-            round: Number(entry.audit?.round) || 1,
+            round: nextRound,
             submittedAt: auditNow,
             submittedBy: String(reportData?.data?.coronerEmployee || ''),
             reportKey: portalReportKey,
@@ -1345,6 +1352,101 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
             const { retireMassPanelV2 } = await import('./massPanelV2.js');
             await retireMassPanelV2(db, state.discordClient, key).catch(() => {});
         } catch { /* panel retire best-effort ignored: release already persisted */ }
+    }
+}
+
+/**
+ * Release a case (or a whole mass collection) after approval.
+ *
+ * Re-reads everything fresh: the entry, the body, the audited BBCode, the report
+ * pointers and the report data. Refuses unless the audit state is approved, the
+ * decision is newer than the audited BBCode, and (for a collection) every body is
+ * approved or cancelled. A persisted `release/{status}` claim makes the first
+ * caller win and lets a crashed release be retried after the claim TTL.
+ *
+ * @returns {Promise<{released:boolean, reason?:string, caseIdx?:number|null, error?:string}>}
+ */
+export async function releaseAutopsyDistribution({ db, requestTopicId, caseIdx = null, scope = 'collection', mode = 'live', actor = null } = {}) {
+    const rootRef = db.ref(`autopsy-requested/${requestTopicId}`);
+    const entry = (await rootRef.once('value')).val();
+    if (!entry) return { released: false, reason: 'no_entry' };
+
+    let idx = caseIdx == null ? null : Number(caseIdx);
+    let caseRec = idx != null ? (entry.cases?.[String(idx)] || null) : null;
+    if (idx != null && !caseRec) return { released: false, reason: 'no_body' };
+
+    // A collection release with no explicit body uses the last approved body so
+    // the existing batched steps have the right case context.
+    if (idx == null && entry.cases && typeof entry.cases === 'object') {
+        const keys = Object.keys(entry.cases)
+            .filter((k) => /^\d+$/.test(k))
+            .map(Number)
+            .sort((a, b) => a - b);
+        const approved = keys.filter((k) => bodyAuditStatus(entry.cases[String(k)]) === 'approved');
+        if (approved.length > 0) {
+            idx = approved[approved.length - 1];
+            caseRec = entry.cases[String(idx)];
+        }
+    }
+
+    const record = caseRec || entry;
+    const blocker = auditReleaseBlocker({
+        record,
+        collection: scope === 'collection' ? entry.cases : null,
+        scope,
+    });
+    if (blocker) return { released: false, reason: blocker, caseIdx: idx };
+
+    const claimRef = rootRef.child('release');
+    const claim = await claimRef.transaction((cur) => {
+        if (cur && cur.status === 'released') return; // abort
+        if (cur && cur.status === 'running' && Date.now() - (cur.startedAt || 0) < 5 * 60 * 1000) return; // abort
+        return { status: 'running', startedAt: Date.now(), scope, caseIdx: idx, by: actor?.discordId || null };
+    });
+    if (!claim.committed) {
+        const cur = claim.snapshot.val();
+        return { released: false, reason: cur?.status === 'released' ? 'already_released' : 'busy', caseIdx: idx };
+    }
+
+    try {
+        const bbCode = caseRec?.completedBbCode || entry.completedBbCode;
+        const reportAuthorId = caseRec?.reportAuthorId || entry.reportAuthorId;
+        const reportKey = caseRec?.reportKey || entry.reportKey;
+        if (!bbCode || !reportAuthorId || !reportKey) throw new Error('missing completed report pointers');
+
+        let reportData = (await db.ref(`scheduledReports/${reportAuthorId}/${reportKey}`).once('value')).val();
+        if (!reportData) {
+            const { fetchSavedReportFromVps } = await import('./vpsReportMirror.js');
+            reportData = await fetchSavedReportFromVps(reportAuthorId, reportKey).catch(() => null);
+        }
+        if (!reportData) throw new Error('report not found (RTDB or VPS store)');
+
+        const client = getForumClient();
+        const ctxEntry = caseRec ? { ...entry, _caseRec: caseRec, _caseIdx: idx } : entry;
+        await releaseAutopsyEntry({
+            db,
+            client,
+            key: requestTopicId,
+            entry: ctxEntry,
+            ref: rootRef,
+            reportData,
+            bbCode,
+            massBodyCtx: null,
+            f266ReplyPostId: caseRec?.replyPostId || entry.replyPostId || null,
+            f266ReplyUrl: caseRec?.replyUrl || entry.replyUrl || null,
+            portalReportAuthor: reportAuthorId,
+            portalReportKey: reportKey,
+            mode,
+            stage: 'release',
+        });
+
+        await claimRef.update({ status: 'released', endedAt: Date.now(), caseIdx: idx }).catch(() => {});
+        console.log(`[AUDIT] released ${requestTopicId}${idx != null ? ` body ${idx}` : ''} (${scope})`);
+        return { released: true, caseIdx: idx };
+    } catch (err) {
+        await claimRef.update({ status: 'failed', endedAt: Date.now(), error: String(err.message || err).slice(0, 300) }).catch(() => {});
+        console.error(`[AUDIT] release failed for ${requestTopicId}: ${err.message}`);
+        return { released: false, reason: 'error', error: err.message, caseIdx: idx };
     }
 }
 
@@ -1975,6 +2077,7 @@ export async function handleAutopsyReply(report) {
                         });
                     }
                     if (audit_mode === 'live') {
+                        await setDeployStatus(db, authorId, key, 'awaiting_audit', 'Submitted - awaiting supervisor audit.').catch(() => {});
                         await progress.finalize('complete');
                     }
 

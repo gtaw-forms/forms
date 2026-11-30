@@ -957,9 +957,9 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
             faction: v.faction || '', assignedTo: c.assignedTo,
             topicUrl: v.topicUrl || '', caseUrl: c.caseUrl || v.caseUrl || '',
             detectedAt: v.detectedAt || '',
-            auditState: c.auditState || v.auditState || '',
-            audit: c.audit || v.audit || null,
-            approvedAt: c.approvedAt || v.approvedAt || null,
+            auditState: c.auditState || (c.completedAt ? v.auditState : '') || '',
+            audit: c.audit || (c.completedAt ? v.audit : null) || null,
+            approvedAt: c.approvedAt || (c.completedAt ? v.approvedAt : null) || null,
             completedAt: c.completedAt || null,
             deployStatus: c.deployStatus || v.deployStatus || null,
             // Mass bodies carry their own DOD/TOD/location on cases/<i> —
