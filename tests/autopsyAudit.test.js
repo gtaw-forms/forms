@@ -305,6 +305,12 @@ describe('buildBodyAuditEmbed', () => {
         const embed = buildBodyAuditEmbed({ ...base, kind: 'body', bodyIndex: 2, bodyCount: 4 }).toJSON();
         expect(embed.title).toBe('Mass Autopsy Report - Body 2/4');
     });
+
+    it('says Not recorded instead of a bare question mark', () => {
+        const embed = buildBodyAuditEmbed({ ...base, deathType: '' }).toJSON();
+        const type = embed.fields.find((f) => f.name === 'Type');
+        expect(type.value).toBe('Not recorded');
+    });
 });
 
 describe('auditPanelExpiryNote', () => {

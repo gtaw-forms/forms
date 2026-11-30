@@ -333,8 +333,8 @@ export function buildBodyAuditEmbed({
 
     if (isMassBody) embed.addFields({ name: 'Body', value: `${bodyIndex}/${bodyCount}`, inline: true });
     embed.addFields(
-        { name: 'Medical Examiner', value: me || '?', inline: true },
-        { name: 'Type', value: deathType || '?', inline: true },
+        { name: 'Medical Examiner', value: me || 'Not recorded', inline: true },
+        { name: 'Type', value: deathType || 'Not recorded', inline: true },
         { name: 'Submitted', value: `<t:${submittedUnix}:R>`, inline: true },
         { name: 'Case', value: caseUrl ? `[View case](<${caseUrl}>)` : 'Case link pending', inline: true },
     );
