@@ -22,6 +22,7 @@ import {
     buildBodyAuditRow,
     collectionAudit,
     collectionAuditState,
+    auditCaseLabel,
     parseAuditCustomId,
 } from './autopsyAudit.js';
 
@@ -234,7 +235,16 @@ async function pingMe(interaction, parsed, target, kind, note) {
     if (!meId) return;
     const ref = await auditMessageId(interaction, parsed, target);
     const label = kind === 'changes' ? 'Changes requested' : (parsed.kind === 'body' ? 'Body cancelled' : 'Report rejected');
-    const text = `<@${meId}> ${label} on ${target.caseRec?.name || target.entry.name || parsed.topicId}.${note ? ` Reason: ${note}` : ''}`;
+    const bodyCount = target.entry.decedentCount
+        || (target.entry.cases ? Object.keys(target.entry.cases).filter((k) => /^\d+$/.test(k)).length : null);
+    const subject = auditCaseLabel({
+        caseNum: target.caseRec?.caseNum || target.entry.caseNum || '',
+        name: target.caseRec?.name || target.entry.name || '',
+        ooc: target.caseRec?.oocName || target.entry.oocName || '',
+        bodyIndex: parsed.caseIdx == null ? null : Number(parsed.caseIdx) + 1,
+        bodyCount,
+    }) || String(parsed.topicId);
+    const text = `<@${meId}> ${label} on ${subject}.${note ? ` Reason: ${note}` : ''}`;
     try {
         const channel = interaction.channel || await interaction.client.channels.fetch(ref?.channelId || auditChannelId(auditMode()));
         const ping = await channel.send({

@@ -201,6 +201,18 @@ export function distributionAllowed({ mode = auditMode(), stage = 'both' } = {})
     return mode !== 'live';
 }
 
+/**
+ * Human label for an audit decision: "Case 567 - Body 2/3 - Jane Doe ((OOC))".
+ * Falls back to whatever is present; never renders an empty segment.
+ */
+export function auditCaseLabel({ caseNum = '', name = '', ooc = '', bodyIndex = null, bodyCount = null } = {}) {
+    const parts = [];
+    if (caseNum) parts.push(`Case ${caseNum}`);
+    if (bodyIndex != null) parts.push(`Body ${bodyIndex}/${bodyCount || '?'}`);
+    if (name) parts.push(ooc ? `${name} ((${ooc}))` : name);
+    return parts.join(' - ');
+}
+
 export function statusLabel(status) {    return STATUS_LABELS[status] || STATUS_LABELS.pending;
 }
 

@@ -13,6 +13,7 @@ import {
     collectionAuditState,
     auditReleaseBlocker,
     nextAuditRound,
+    auditCaseLabel,
     submitStageFor,
     auditEmbedAllowed,
     distributionAllowed,
@@ -231,6 +232,22 @@ describe('auditReleaseBlocker', () => {
             1: { completedAt: 'x', auditState: 'cancelled' },
         };
         expect(auditReleaseBlocker({ record: approved, collection, scope: 'collection' })).toBeNull();
+    });
+});
+
+describe('auditCaseLabel', () => {
+    it('builds a single-case label', () => {
+        expect(auditCaseLabel({ caseNum: '567', name: 'Unknown', ooc: 'Autopsy Test' })).toBe('Case 567 - Unknown ((Autopsy Test))');
+    });
+
+    it('includes the body index for a mass body', () => {
+        expect(auditCaseLabel({ caseNum: '567', name: 'Jane Doe', ooc: 'OOC', bodyIndex: 2, bodyCount: 3 }))
+            .toBe('Case 567 - Body 2/3 - Jane Doe ((OOC))');
+    });
+
+    it('omits the case number when absent and never renders empty separators', () => {
+        expect(auditCaseLabel({ name: 'Jane Doe', ooc: 'OOC' })).toBe('Jane Doe ((OOC))');
+        expect(auditCaseLabel({})).toBe('');
     });
 });
 
