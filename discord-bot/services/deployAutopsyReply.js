@@ -1474,6 +1474,9 @@ export async function releaseAutopsyDistribution({ db, requestTopicId, caseIdx =
         const auditScope = idx != null ? `cases/${idx}/audit` : 'audit';
         await rootRef.child(auditScope).update({ releasedAt: new Date().toISOString() }).catch(() => {});
         await claimRef.update({ status: 'released', endedAt: Date.now(), caseIdx: idx }).catch(() => {});
+        // The report was parked on awaiting_audit at submit; once the release
+        // runs it must not keep showing that in the report lists.
+        await setDeployStatus(db, reportAuthorId, reportKey, 'deployed', 'Approved by supervisor and released.').catch(() => {});
         console.log(`[AUDIT] released ${requestTopicId}${idx != null ? ` body ${idx}` : ''} (${scope})`);
         return { released: true, caseIdx: idx };
     } catch (err) {

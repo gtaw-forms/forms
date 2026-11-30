@@ -225,13 +225,14 @@ function decisionEmbed({ parsed, target, status, decidedBy, note }) {
 
 async function editAuditEmbed(interaction, parsed, target, status, decidedBy, note = '') {
     const embed = decisionEmbed({ parsed, target, status, decidedBy, note });
-    const components = status === 'changes_requested'
-        ? [buildAuditLinkRow({
-            topicId: parsed.topicId,
-            caseIdx: parsed.caseIdx,
-            caseUrl: target.entry?.caseUrl || target.entry?.topicUrl || '',
-        })]
-        : [];
+    // Every decided panel keeps the two links: the case thread and the web form
+    // (a changes round is restarted by saving there, and an approved/rejected
+    // panel is the record staff may still want to open).
+    const components = [buildAuditLinkRow({
+        topicId: parsed.topicId,
+        caseIdx: parsed.caseIdx,
+        caseUrl: target.entry?.caseUrl || target.entry?.topicUrl || '',
+    })];
     if (interaction.isButton()) {
         const payload = { embeds: [embed], components };
         if (interaction.deferred || interaction.replied) await interaction.message.edit(payload).catch(() => {});
@@ -305,6 +306,7 @@ async function approveAudit(interaction, db, parsed, target) {
 
         await db.ref(auditPath(parsed.topicId, parsed.caseIdx)).update({
             approvedAt: decidedAt,
+            'audit/state': 'approved',
             'audit/decidedAt': decidedAt,
             'audit/decidedBy': by,
             'audit/decisionNote': '',
@@ -457,6 +459,7 @@ export async function handleAuditModal(interaction) {
         const at = new Date().toISOString();
         const by = nameOf(interaction.user);
         await db.ref(auditPath(parsed.topicId, parsed.caseIdx)).update({
+            'audit/state': nextState,
             'audit/decidedAt': at,
             'audit/decidedBy': by,
             'audit/decisionNote': reason,
