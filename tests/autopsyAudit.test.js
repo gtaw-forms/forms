@@ -13,6 +13,9 @@ import {
     collectionAuditState,
     auditReleaseBlocker,
     nextAuditRound,
+    submitStageFor,
+    auditEmbedAllowed,
+    distributionAllowed,
     auditChannelId,
     normalizeAuditState,
     buildAuditCustomId,
@@ -228,6 +231,30 @@ describe('auditReleaseBlocker', () => {
             1: { completedAt: 'x', auditState: 'cancelled' },
         };
         expect(auditReleaseBlocker({ record: approved, collection, scope: 'collection' })).toBeNull();
+    });
+});
+
+describe('mode matrix', () => {
+    it('stages a submit correctly', () => {
+        expect(submitStageFor('off')).toBe('both');
+        expect(submitStageFor('shadow')).toBe('both');
+        expect(submitStageFor('live')).toBe('submit');
+    });
+
+    it('posts the audit embed only on submit, never in off or release', () => {
+        expect(auditEmbedAllowed({ mode: 'off', stage: 'both' })).toBe(false);
+        expect(auditEmbedAllowed({ mode: 'off', stage: 'submit' })).toBe(false);
+        expect(auditEmbedAllowed({ mode: 'shadow', stage: 'both' })).toBe(true);
+        expect(auditEmbedAllowed({ mode: 'live', stage: 'submit' })).toBe(true);
+        expect(auditEmbedAllowed({ mode: 'live', stage: 'release' })).toBe(false);
+    });
+
+    it('distributes inline for off/shadow, never on a live submit, and on release', () => {
+        expect(distributionAllowed({ mode: 'off', stage: 'both' })).toBe(true);
+        expect(distributionAllowed({ mode: 'shadow', stage: 'both' })).toBe(true);
+        expect(distributionAllowed({ mode: 'live', stage: 'submit' })).toBe(false);
+        expect(distributionAllowed({ mode: 'live', stage: 'release' })).toBe(true);
+        expect(distributionAllowed({ mode: 'off', stage: 'submit' })).toBe(false);
     });
 });
 

@@ -26,7 +26,7 @@ import { COMPLETION_TEMPLATE, buildCompletionBb } from './completionTemplate.js'
 import { isNonIdentityPlaceholder } from './doePlaceholders.js';
 import { isUnusableDmTarget, nameFallbackVerdict } from './autopsyCompletionGuards.js';
 import { isAutopsyDevTesting } from './autopsyDevTesting.js';
-import { auditMode, collectionAuditState, auditReleaseBlocker, bodyAuditStatus, nextAuditRound } from './autopsyAudit.js';
+import { auditMode, collectionAuditState, auditReleaseBlocker, bodyAuditStatus, nextAuditRound, submitStageFor, auditEmbedAllowed } from './autopsyAudit.js';
 
 // ── Constants ──
 export const CASE_MGMT_FORUM_ID = 266;
@@ -927,7 +927,7 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
         });
     }
 
-    if (!isRelease && mode !== 'off') {
+    if (auditEmbedAllowed({ mode, stage: effectiveStage })) {
         try {
             const { postBodyAudit } = await import('./autopsyAuditActions.js');
             await postBodyAudit({ db, mode, kind: isMulti ? 'body' : 'single', topicId: key, caseIdx, entry, caseRec, round: nextRound });
@@ -2155,7 +2155,7 @@ export async function handleAutopsyReply(report) {
                             db, client, key, entry, ref, reportData, bbCode, massBodyCtx,
                             f266ReplyPostId, f266ReplyUrl, portalReportAuthor, portalReportKey,
                             mode: audit_mode,
-                            stage: audit_mode === 'live' ? 'submit' : 'both',
+                            stage: submitStageFor(audit_mode),
                         });
                     }
                     if (audit_mode === 'live') {

@@ -184,6 +184,23 @@ export function nextAuditRound({ prevAudit = {}, prevState = '', bbHash = '' } =
     return (decidedBefore || contentChanged) ? prevRound + 1 : prevRound;
 }
 
+/** Stage a submit runs under: live stops after submit; off/shadow distribute. */
+export function submitStageFor(mode = auditMode()) {
+    return mode === 'live' ? 'submit' : 'both';
+}
+
+/** Should the pending audit embed be posted? Submit only, and never in off. */
+export function auditEmbedAllowed({ mode = auditMode(), stage = 'both' } = {}) {
+    return mode !== 'off' && stage !== 'release';
+}
+
+/** Should the distribution steps run in this stage? */
+export function distributionAllowed({ mode = auditMode(), stage = 'both' } = {}) {
+    if (stage === 'submit') return false;
+    if (stage === 'release') return true;
+    return mode !== 'live';
+}
+
 export function statusLabel(status) {    return STATUS_LABELS[status] || STATUS_LABELS.pending;
 }
 
