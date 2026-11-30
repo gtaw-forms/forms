@@ -17,40 +17,59 @@ describe('isAutopsyAuditor', () => {
     let prevRole;
     let prevOwnerId;
     let prevOwnerRoles;
+    let prevPhmcGuild;
 
     beforeEach(() => {
         prevRole = process.env.AUTOPSY_AUDIT_ROLE_ID;
         prevOwnerId = process.env.BOT_OWNER_ID;
         prevOwnerRoles = process.env.BOT_OWNER_ROLE_IDS;
+        prevPhmcGuild = process.env.PHMC_GUILD_ID;
         delete process.env.AUTOPSY_AUDIT_ROLE_ID;
         delete process.env.BOT_OWNER_ID;
         delete process.env.BOT_OWNER_ROLE_IDS;
+        delete process.env.PHMC_GUILD_ID;
     });
 
     afterEach(() => {
         if (prevRole !== undefined) process.env.AUTOPSY_AUDIT_ROLE_ID = prevRole;
         if (prevOwnerId !== undefined) process.env.BOT_OWNER_ID = prevOwnerId;
         if (prevOwnerRoles !== undefined) process.env.BOT_OWNER_ROLE_IDS = prevOwnerRoles;
+        if (prevPhmcGuild !== undefined) process.env.PHMC_GUILD_ID = prevPhmcGuild;
     });
 
     it('defaults to the dedicated audit role', () => {
         expect(autopsyAuditRoleId()).toBe(AUDIT_ROLE);
     });
 
-    it('allows the dedicated audit role', () => {
-        expect(isAutopsyAuditor(mockInteraction({ roles: [AUDIT_ROLE] }))).toBe(true);
+    it('allows the dedicated audit role', async () => {
+        expect(await isAutopsyAuditor(mockInteraction({ roles: [AUDIT_ROLE] }))).toBe(true);
     });
 
-    it('allows a guild Administrator', () => {
-        expect(isAutopsyAuditor(mockInteraction({ admin: true }))).toBe(true);
+    it('allows a guild Administrator', async () => {
+        expect(await isAutopsyAuditor(mockInteraction({ admin: true }))).toBe(true);
     });
 
-    it('denies an unrelated role', () => {
-        expect(isAutopsyAuditor(mockInteraction({ roles: ['860595219472842753'] }))).toBe(false);
+    it('denies an unrelated role', async () => {
+        expect(await isAutopsyAuditor(mockInteraction({ roles: ['860595219472842753'] }))).toBe(false);
     });
 
-    it('still honours an env override', () => {
+    it('still honours an env override', async () => {
         process.env.AUTOPSY_AUDIT_ROLE_ID = '999999999999999999';
-        expect(isAutopsyAuditor(mockInteraction({ roles: ['999999999999999999'] }))).toBe(true);
+        expect(await isAutopsyAuditor(mockInteraction({ roles: ['999999999999999999'] }))).toBe(true);
+    });
+
+    it('allows the PHMC audit role from another guild', async () => {
+        const interaction = mockInteraction();
+        interaction.guildId = '476171890105384963';
+        interaction.client = {
+            guilds: {
+                fetch: async () => ({
+                    members: {
+                        fetch: async () => ({ roles: { cache: new Map([[AUDIT_ROLE, {}]]) } }),
+                    },
+                }),
+            },
+        };
+        expect(await isAutopsyAuditor(interaction)).toBe(true);
     });
 });

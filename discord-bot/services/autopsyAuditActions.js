@@ -116,9 +116,16 @@ export async function postBodyAudit({ db, mode, kind, topicId, caseIdx = null, e
         caseUrl,
         rejectLabel: kind === 'body' ? 'CANCEL BODY' : 'REJECT',
     });
+    // The role lives in the PHMC guild; the trial channel is in the dev server,
+    // where the mention cannot resolve. Fall back to plain text there.
+    let mention = roleMention();
+    try {
+        const role = await channel.guild?.roles?.fetch(auditRoleId()).catch(() => null);
+        if (!role) mention = '**Coroner Supervisor**';
+    } catch { mention = '**Coroner Supervisor**'; }
     const content = kind === 'body'
-        ? `${roleMention()} A Mass Autopsy Report (Body ${bodyIndex}/${bodyCount || '?'} - ${decedent || 'Unknown'}) has been submitted. Review when you have time.`
-        : `${roleMention()} An Autopsy Report (${caseNumber ? `Case #${caseNumber} - ` : ''}${decedent || 'Unknown'}) has been submitted. Review when you have time.`;
+        ? `${mention} A Mass Autopsy Report (Body ${bodyIndex}/${bodyCount || '?'} - ${decedent || 'Unknown'}) has been submitted. Review when you have time.`
+        : `${mention} An Autopsy Report (${caseNumber ? `Case #${caseNumber} - ` : ''}${decedent || 'Unknown'}) has been submitted. Review when you have time.`;
 
     const message = await channel.send({
         content,
@@ -307,7 +314,7 @@ export async function handleAuditButton(interaction) {
         await ephemeral(interaction, 'This decision must be made in the audit channel.');
         return true;
     }
-    if (!isAutopsyAuditor(interaction)) {
+    if (!(await isAutopsyAuditor(interaction))) {
         await ephemeral(interaction, 'Only autopsy auditors can decide these reports.');
         return true;
     }
@@ -354,7 +361,7 @@ export async function handleAuditButton(interaction) {
 export async function handleAuditModal(interaction) {
     const parsed = parseAuditCustomId(interaction.customId);
     if (!parsed || (parsed.kind !== 'modal-single' && parsed.kind !== 'modal-body')) return false;
-    if (!isAutopsyAuditor(interaction)) {
+    if (!(await isAutopsyAuditor(interaction))) {
         await ephemeral(interaction, 'Only autopsy auditors can decide these reports.');
         return true;
     }

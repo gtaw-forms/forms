@@ -65,10 +65,22 @@ export function isSupervisorUp(interaction) {
 }
 
 // Autopsy auditors: the dedicated audit role, guild Administrators, or the
-// owner/leadership bypass. Four-eyes (no self-approval) is enforced separately.
-export function isAutopsyAuditor(interaction) {
+// owner/leadership bypass. The role lives in the PHMC guild while the trial
+// audit channel is in the dev server, so a member of the PHMC guild holding the
+// role also passes. Four-eyes (no self-approval) is enforced separately.
+export async function isAutopsyAuditor(interaction) {
     if (isOwnerOrWhitelisted(interaction)) return true;
     if (hasRole(interaction, autopsyAuditRoleId())) return true;
     const perms = interaction.memberPermissions;
-    return !!(perms && typeof perms.has === 'function' && perms.has(PermissionFlagsBits.Administrator));
+    if (perms && typeof perms.has === 'function' && perms.has(PermissionFlagsBits.Administrator)) return true;
+
+    const phmcGuildId = process.env.PHMC_GUILD_ID || '860254678653992992';
+    if (interaction.guildId && interaction.guildId !== phmcGuildId) {
+        try {
+            const guild = await interaction.client.guilds.fetch(phmcGuildId);
+            const member = await guild.members.fetch(interaction.user.id);
+            if (member?.roles?.cache?.has(autopsyAuditRoleId())) return true;
+        } catch { /* not a PHMC member or fetch failed */ }
+    }
+    return false;
 }

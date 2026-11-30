@@ -30,7 +30,7 @@ export const data = new SlashCommandBuilder()
         ));
 
 export async function execute(interaction) {
-    if (!isAutopsyAuditor(interaction)) {
+    if (!(await isAutopsyAuditor(interaction))) {
         await interaction.reply({
             content: 'Only autopsy auditors can recover completion steps.',
             flags: MessageFlags.Ephemeral,

@@ -21,7 +21,7 @@ export const data = new SlashCommandBuilder()
         .setRequired(false));
 
 export async function execute(interaction) {
-    if (!isAutopsyAuditor(interaction)) {
+    if (!(await isAutopsyAuditor(interaction))) {
         await interaction.reply({
             content: 'Only autopsy auditors can release reports.',
             flags: MessageFlags.Ephemeral,
