@@ -800,6 +800,7 @@ export async function runMedicalExaminerFormStep({ entry, reportData, caseNum, r
  */
 export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportData, bbCode, massBodyCtx, f266ReplyPostId, f266ReplyUrl, portalReportAuthor, portalReportKey, mode = auditMode(), stage = null }) {
     const effectiveStage = stage || (mode === 'live' ? 'submit' : 'both');
+    const isRelease = effectiveStage === 'release';
     let completedTopicId = null;
     completedTopicId = key;
     // Multi-decedent records: use the per-case record for
@@ -840,31 +841,33 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
         // This body's own f=266 reply identity lands here too
         // (per-body replyPostId/replyUrl inside the shared
         // thread); other bodies' rows are never touched.
-        const ownBody = massBodyCtx && massBodyCtx.rkey === key && massBodyCtx.ci === caseIdx;
-        await ref.child(`cases/${caseIdx}`).update({
-            completedAt: new Date().toISOString(),
-            completedBbCode: bbCode,
-            // Portal identity per body: the collection-level
-            // keys only land when the LAST body finishes, so
-            // a per-body ME-form retry had nothing to read
-            // (Nov 2026 — #10493 filed no DRDB form at all).
-            reportAuthorId: portalReportAuthor,
-            reportKey: portalReportKey,
-            ...(ownBody && f266ReplyPostId ? { replyPostId: f266ReplyPostId } : {}),
-            ...(ownBody && f266ReplyUrl ? { replyUrl: f266ReplyUrl } : {}),
-            ...auditUpdate,
-        });
+        if (!isRelease) {
+            const ownBody = massBodyCtx && massBodyCtx.rkey === key && massBodyCtx.ci === caseIdx;
+            await ref.child(`cases/${caseIdx}`).update({
+                completedAt: new Date().toISOString(),
+                completedBbCode: bbCode,
+                // Portal identity per body: the collection-level
+                // keys only land when the LAST body finishes, so
+                // a per-body ME-form retry had nothing to read
+                // (Nov 2026 — #10493 filed no DRDB form at all).
+                reportAuthorId: portalReportAuthor,
+                reportKey: portalReportKey,
+                ...(ownBody && f266ReplyPostId ? { replyPostId: f266ReplyPostId } : {}),
+                ...(ownBody && f266ReplyUrl ? { replyUrl: f266ReplyUrl } : {}),
+                ...auditUpdate,
+            });
+        }
         const casesSnap = await ref.child('cases').once('value');
         massCasesVal = casesSnap.val() || {};
         allCasesDone = Object.values(massCasesVal).every(c => c.completedAt);
-        if (mode !== 'shadow') {
+        if (!isRelease && mode !== 'shadow') {
             const rollup = collectionAuditState(massCasesVal);
             if (rollup) await ref.update({ auditState: rollup }).catch(() => {});
         }
         const doneCount = Object.values(massCasesVal).filter(c => c.completedAt).length;
         const totalCount = Object.values(massCasesVal).length;
         console.log(`[MASS] #${key} BODY ${Number(caseIdx) + 1}/${totalCount} DONE: ${caseRec?.name || '?'} ((${caseRec?.oocName || '?'})) by ${caseRec?.assignedTo || entry.assignedTo || '?'} — collection ${doneCount}/${totalCount}${allCasesDone ? ' — ALL COMPLETE, batched send follows' : ' (external sends deferred)'}`);
-        if (allCasesDone && effectiveStage !== 'submit') {
+        if (effectiveStage === 'both' && allCasesDone) {
             // Portal identity: retries and notices link the
             // filed autopsy report — persist its address
             // (captured above, never the topic id).
@@ -881,7 +884,7 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
                 await retireMassPanelV2(db, state.discordClient, key).catch(() => {});
             } catch { /* panel retire best-effort ignored: completion itself already persisted */ }
         }
-    } else {
+    } else if (!isRelease) {
         // Portal identity (see above).
         await ref.update({
             completedAt: new Date().toISOString(),
@@ -899,7 +902,7 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
     // Per-body ME only (caseRec.assignedTo) — other bodies'
     // assignments in a shared-thread collection are untouched.
     const completingMe = caseRec?.assignedTo || entry.assignedTo;
-    if (completingMe) {
+    if (!isRelease && completingMe) {
         clearAssignment(db, completingMe, key).catch(err => {
             console.warn(`[AUTO-COMPLETE] rotation tracking error: ${err.message}`);
         });
@@ -1332,6 +1335,16 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
     if (mode === 'off' && !anyFailed) {
         const auditScope = isMulti ? `cases/${caseIdx}/audit` : 'audit';
         await ref.child(auditScope).update({ releasedAt: new Date().toISOString() }).catch(() => {});
+    }
+
+    // Release phase owns panel retirement (submit never retires under the gate).
+    if (isRelease && isMulti && allCasesDone) {
+        try {
+            const { retireMassPanel } = await import('./massAssignmentPanel.js');
+            await retireMassPanel(db, state.discordClient, key).catch(() => {});
+            const { retireMassPanelV2 } = await import('./massPanelV2.js');
+            await retireMassPanelV2(db, state.discordClient, key).catch(() => {});
+        } catch { /* panel retire best-effort ignored: release already persisted */ }
     }
 }
 
