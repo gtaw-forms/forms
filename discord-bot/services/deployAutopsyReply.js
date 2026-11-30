@@ -25,6 +25,7 @@ import { COMPLETION_TEMPLATE, buildCompletionBb } from './completionTemplate.js'
 import { isNonIdentityPlaceholder } from './doePlaceholders.js';
 import { isUnusableDmTarget, nameFallbackVerdict } from './autopsyCompletionGuards.js';
 import { isAutopsyDevTesting } from './autopsyDevTesting.js';
+import { auditMode, collectionAuditState } from './autopsyAudit.js';
 
 // ── Constants ──
 export const CASE_MGMT_FORUM_ID = 266;
@@ -797,7 +798,8 @@ export async function runMedicalExaminerFormStep({ entry, reportData, caseNum, r
  * @param {string|null} params.portalReportAuthor — report author id
  * @param {string|null} params.portalReportKey — report key
  */
-export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportData, bbCode, massBodyCtx, f266ReplyPostId, f266ReplyUrl, portalReportAuthor, portalReportKey }) {
+export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportData, bbCode, massBodyCtx, f266ReplyPostId, f266ReplyUrl, portalReportAuthor, portalReportKey, mode = auditMode(), stage = null }) {
+    const effectiveStage = stage || (mode === 'live' ? 'submit' : 'both');
     let completedTopicId = null;
     completedTopicId = key;
     // Multi-decedent records: use the per-case record for
@@ -807,6 +809,26 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
 
     // Private cases (confidential autopsies) never crosspost to LSPD/LSSD.
     const isPrivateEntry = entry.isPrivate === true;
+
+    // Audit state is written at submit for off/live. Shadow is a mirror only
+    // and must leave Firebase untouched. Off auto-approves so the existing
+    // pipeline is unchanged; live waits for a supervisor.
+    const auditNow = new Date().toISOString();
+    const auditState = mode === 'live' ? 'pending' : (mode === 'off' ? 'approved' : null);
+    const auditUpdate = auditState ? {
+        auditState,
+        audit: {
+            state: auditState,
+            round: Number(entry.audit?.round) || 1,
+            submittedAt: auditNow,
+            submittedBy: String(reportData?.data?.coronerEmployee || ''),
+            reportKey: portalReportKey,
+            reportAuthorId: portalReportAuthor,
+            bbCodeUpdatedAt: Date.now(),
+            ...(mode === 'off' ? { decidedAt: auditNow, decidedBy: 'AUDIT_MODE=off' } : {}),
+        },
+        approvedAt: auditState === 'approved' ? auditNow : null,
+    } : {};
 
     console.log('[AUTO-COMPLETE] Marking autopsy request as completed in Firebase');
     const isMulti = caseRec != null;
@@ -830,14 +852,19 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
             reportKey: portalReportKey,
             ...(ownBody && f266ReplyPostId ? { replyPostId: f266ReplyPostId } : {}),
             ...(ownBody && f266ReplyUrl ? { replyUrl: f266ReplyUrl } : {}),
+            ...auditUpdate,
         });
         const casesSnap = await ref.child('cases').once('value');
         massCasesVal = casesSnap.val() || {};
         allCasesDone = Object.values(massCasesVal).every(c => c.completedAt);
+        if (mode !== 'shadow') {
+            const rollup = collectionAuditState(massCasesVal);
+            if (rollup) await ref.update({ auditState: rollup }).catch(() => {});
+        }
         const doneCount = Object.values(massCasesVal).filter(c => c.completedAt).length;
         const totalCount = Object.values(massCasesVal).length;
         console.log(`[MASS] #${key} BODY ${Number(caseIdx) + 1}/${totalCount} DONE: ${caseRec?.name || '?'} ((${caseRec?.oocName || '?'})) by ${caseRec?.assignedTo || entry.assignedTo || '?'} — collection ${doneCount}/${totalCount}${allCasesDone ? ' — ALL COMPLETE, batched send follows' : ' (external sends deferred)'}`);
-        if (allCasesDone) {
+        if (allCasesDone && effectiveStage !== 'submit') {
             // Portal identity: retries and notices link the
             // filed autopsy report — persist its address
             // (captured above, never the topic id).
@@ -863,6 +890,7 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
             reportKey: portalReportKey,
             ...(f266ReplyPostId ? { replyPostId: f266ReplyPostId } : {}),
             ...(f266ReplyUrl ? { replyUrl: f266ReplyUrl } : {}),
+            ...auditUpdate,
         });
     }
     console.log("[AUTO] [OK] Marked autopsy-requested #" + key + " as completed");
@@ -875,6 +903,11 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
         clearAssignment(db, completingMe, key).catch(err => {
             console.warn(`[AUTO-COMPLETE] rotation tracking error: ${err.message}`);
         });
+    }
+
+    if (effectiveStage === 'submit') {
+        console.log(`[AUTO] #${key} submitted - awaiting audit`);
+        return;
     }
 
     // ── Consolidated progress embed (one self-updating message per entry) ──
@@ -1293,6 +1326,13 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
         const { completeSinglePanel } = await import('./singlePanelV2.js');
         await completeSinglePanel(db, state.discordClient, { requestTopicId: key, caseIdx }).catch(() => {});
     } catch { /* panel flip best-effort ignored: completion itself already persisted */ }
+
+    // Off mode has no gate: the report is distributed inline, so stamp the
+    // release marker the web chip reads ("Sent" instead of "Approved - sending").
+    if (mode === 'off' && !anyFailed) {
+        const auditScope = isMulti ? `cases/${caseIdx}/audit` : 'audit';
+        await ref.child(auditScope).update({ releasedAt: new Date().toISOString() }).catch(() => {});
+    }
 }
 
 /**
@@ -1912,11 +1952,17 @@ export async function handleAutopsyReply(report) {
                     });
                 }
 
+                    const audit_mode = auditMode();
                     for (const { key, entry, ref } of entries) {
                         await releaseAutopsyEntry({
                             db, client, key, entry, ref, reportData, bbCode, massBodyCtx,
                             f266ReplyPostId, f266ReplyUrl, portalReportAuthor, portalReportKey,
+                            mode: audit_mode,
+                            stage: audit_mode === 'live' ? 'submit' : 'both',
                         });
+                    }
+                    if (audit_mode === 'live') {
+                        await progress.finalize('complete');
                     }
 
             } catch (e) { console.warn("[AUTO] Completion marker error:", e.message); }
