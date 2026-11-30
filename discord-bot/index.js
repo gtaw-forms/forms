@@ -452,6 +452,16 @@ client.on('interactionCreate', async (interaction) => {
         return;
     }
 
+    // Autopsy audit decisions (real handler; PoC ids above are separate).
+    if (interaction.isButton() && interaction.customId.startsWith('audit_') && !interaction.customId.startsWith('audit_poc_')) {
+        const { handleAuditButton } = await import('./services/autopsyAuditActions.js');
+        if (await handleAuditButton(interaction)) return;
+    }
+    if (interaction.isModalSubmit() && interaction.customId.startsWith('audit_m_')) {
+        const { handleAuditModal } = await import('./services/autopsyAuditActions.js');
+        if (await handleAuditModal(interaction)) return;
+    }
+
     // Handle Feedback bot buttons (fb:<action>:<sessionId> — owner only)
     if (interaction.isButton() && interaction.customId.startsWith('fb:')) {
         const { onFeedbackButton } = await import('./services/feedback/controller.js');

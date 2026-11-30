@@ -798,7 +798,7 @@ export async function runMedicalExaminerFormStep({ entry, reportData, caseNum, r
  * @param {string|null} params.portalReportAuthor — report author id
  * @param {string|null} params.portalReportKey — report key
  */
-export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportData, bbCode, massBodyCtx, f266ReplyPostId, f266ReplyUrl, portalReportAuthor, portalReportKey, mode = auditMode(), stage = null }) {
+export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportData, bbCode, massBodyCtx, f266ReplyPostId, f266ReplyUrl, portalReportAuthor, portalReportKey, mode = auditMode(), stage = null, skipDrdb = false }) {
     const effectiveStage = stage || (mode === 'live' ? 'submit' : 'both');
     const isRelease = effectiveStage === 'release';
     let completedTopicId = null;
@@ -819,9 +819,18 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
     const prevAudit = caseRec?.audit || entry.audit || {};
     const prevState = caseRec?.auditState || entry.auditState || '';
     const prevRound = Number(prevAudit.round) || 1;
-    // A re-save after CHANGES NEEDED starts a new round; anything else keeps the
-    // existing round (a retry of the same submission must not bump it).
-    const nextRound = prevState === 'changes_requested' ? prevRound + 1 : prevRound;
+    // Any decided -> pending transition is a new round (changes re-save,
+    // post-approval edit, reopen). A retry while pending keeps the round.
+    const decidedBefore = prevState && prevState !== 'pending';
+    const nextRound = decidedBefore ? prevRound + 1 : prevRound;
+    let submittedByDiscordId = null;
+    try {
+        const meName = String(reportData?.data?.coronerEmployee || '').trim();
+        if (meName) {
+            const mapped = (await db.ref(`autopsy-requests/discord-members/${meName.toLowerCase()}`).once('value')).val();
+            submittedByDiscordId = typeof mapped === 'string' ? mapped : (mapped?.discordId || null);
+        }
+    } catch { /* best effort: four-eyes falls back to supervisor-only */ }
     const auditUpdate = auditState ? {
         auditState,
         audit: {
@@ -830,6 +839,7 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
             round: nextRound,
             submittedAt: auditNow,
             submittedBy: String(reportData?.data?.coronerEmployee || ''),
+            submittedByDiscordId,
             reportKey: portalReportKey,
             reportAuthorId: portalReportAuthor,
             bbCodeUpdatedAt: Date.now(),
@@ -913,6 +923,15 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
         clearAssignment(db, completingMe, key).catch(err => {
             console.warn(`[AUTO-COMPLETE] rotation tracking error: ${err.message}`);
         });
+    }
+
+    if (mode !== 'off') {
+        try {
+            const { postBodyAudit } = await import('./autopsyAuditActions.js');
+            await postBodyAudit({ db, mode, kind: isMulti ? 'body' : 'single', topicId: key, caseIdx, entry, caseRec, round: nextRound });
+        } catch (err) {
+            console.warn(`[AUDIT] embed post failed for ${key}: ${err.message}`);
+        }
     }
 
     if (effectiveStage === 'submit') {
@@ -1122,7 +1141,10 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
     // collection produced ZERO DRDB records (live: #10493).
     const privateLspdDelivery = isPrivateEntry && (entry.deliveryDRDB === true || isLspdCase);
     const meStepName = meFormStepName(sharedBatch, caseIdx);
-    if (isPrivateEntry && !privateLspdDelivery) {
+    if (skipDrdb) {
+        await finishCompletionStep(completedTopicId, meStepName, true, 'Filed per body on approval');
+        await progress.addStep('LSPD ME Form', 'skip', 'Filed per body');
+    } else if (isPrivateEntry && !privateLspdDelivery) {
         await finishCompletionStep(completedTopicId, meStepName, true, 'Private case — not an LSPD DRDB delivery');
         await progress.addStep('LSPD ME Form', 'ok', 'Skipped (private, non-LSPD)');
     } else if (lspdTopicId || isLspdCase || privateLspdDelivery) {
@@ -1366,7 +1388,10 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
  *
  * @returns {Promise<{released:boolean, reason?:string, caseIdx?:number|null, error?:string}>}
  */
-export async function releaseAutopsyDistribution({ db, requestTopicId, caseIdx = null, scope = 'collection', mode = 'live', actor = null } = {}) {
+export async function releaseAutopsyDistribution({ db, requestTopicId, caseIdx = null, scope = 'collection', mode = 'live', actor = null, skipDrdb = false } = {}) {
+    // Per-body delivery uses releaseAutopsyBodyDrdb; this wrapper only runs the
+    // collection steps, so a body-scoped call would fire agency/PHMC/DM early.
+    if (scope === 'body') return { released: false, reason: 'use_body_drdb' };
     const rootRef = db.ref(`autopsy-requested/${requestTopicId}`);
     const entry = (await rootRef.once('value')).val();
     if (!entry) return { released: false, reason: 'no_entry' };
@@ -1422,6 +1447,7 @@ export async function releaseAutopsyDistribution({ db, requestTopicId, caseIdx =
         if (!reportData) throw new Error('report not found (RTDB or VPS store)');
 
         const client = getForumClient();
+        await client.login(null, null, { force: false, baseUrl: process.env.FORUM_BASE_URL });
         const ctxEntry = caseRec ? { ...entry, _caseRec: caseRec, _caseIdx: idx } : entry;
         await releaseAutopsyEntry({
             db,
@@ -1438,6 +1464,7 @@ export async function releaseAutopsyDistribution({ db, requestTopicId, caseIdx =
             portalReportKey: reportKey,
             mode,
             stage: 'release',
+            skipDrdb,
         });
 
         await claimRef.update({ status: 'released', endedAt: Date.now(), caseIdx: idx }).catch(() => {});
@@ -1447,6 +1474,55 @@ export async function releaseAutopsyDistribution({ db, requestTopicId, caseIdx =
         await claimRef.update({ status: 'failed', endedAt: Date.now(), error: String(err.message || err).slice(0, 300) }).catch(() => {});
         console.error(`[AUDIT] release failed for ${requestTopicId}: ${err.message}`);
         return { released: false, reason: 'error', error: err.message, caseIdx: idx };
+    }
+}
+
+/**
+ * File the LSPD Medical Examiner liaison form for ONE approved mass body.
+ * Called on that body's approval so DRDB does not wait for (or repeat at) the
+ * collection release. `releaseAutopsyDistribution({ skipDrdb:true })` then runs
+ * the batched agency/PHMC/DM steps without re-filing.
+ */
+export async function releaseAutopsyBodyDrdb({ db, requestTopicId, caseIdx, actor = null } = {}) {
+    const entry = (await db.ref(`autopsy-requested/${requestTopicId}`).once('value')).val();
+    const idx = Number(caseIdx);
+    const caseRec = entry?.cases?.[String(idx)];
+    if (!entry || !caseRec) return { ok: false, reason: 'no_body' };
+    if (bodyAuditStatus(caseRec) !== 'approved') return { ok: false, reason: 'not_approved' };
+
+    // Only LSPD/DRDB bodies file the ME liaison form; other factions use the
+    // agency forum reply handled by the collection release.
+    const { isLspdAutopsyTarget } = await import('./lspdAutopsyNotice.js');
+    if (!entry.deliveryDRDB && !isLspdAutopsyTarget(entry)) return { ok: true, skipped: 'not_lspd' };
+
+    const bbCode = caseRec.completedBbCode;
+    const reportAuthorId = caseRec.reportAuthorId;
+    const reportKey = caseRec.reportKey;
+    if (!bbCode || !reportAuthorId || !reportKey) return { ok: false, reason: 'no_report' };
+
+    let reportData = (await db.ref(`scheduledReports/${reportAuthorId}/${reportKey}`).once('value')).val();
+    if (!reportData) {
+        const { fetchSavedReportFromVps } = await import('./vpsReportMirror.js');
+        reportData = await fetchSavedReportFromVps(reportAuthorId, reportKey).catch(() => null);
+    }
+    if (!reportData) return { ok: false, reason: 'report_missing' };
+
+    const stepName = meFormStepName(isSharedThreadCollection(entry), idx);
+    await startCompletionStep(requestTopicId, stepName, 'ME liaison form (approved)');
+    try {
+        const r = await runMedicalExaminerFormStep({
+            entry: { ...entry, _caseRec: caseRec, _caseIdx: idx },
+            reportData: resolveBodyFilingData(reportData, caseRec),
+            caseNum: caseRec.caseNum || entry.caseNum || '',
+            requestLink: entry.caseUrl || entry.topicUrl || '',
+            meName: caseRec.assignedTo || '',
+            approvedBy: actor?.name || '',
+        });
+        await finishCompletionStep(requestTopicId, stepName, r.ok, r.detail);
+        return r;
+    } catch (err) {
+        await finishCompletionStep(requestTopicId, stepName, false, err.message);
+        return { ok: false, reason: err.message };
     }
 }
 
