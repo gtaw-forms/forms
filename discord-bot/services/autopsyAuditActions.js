@@ -123,6 +123,17 @@ export async function postBodyAudit({ db, mode, kind, topicId, caseIdx = null, e
     });
     if (!message) return null;
 
+    // A new round supersedes the old embed; retire it so a stale panel cannot
+    // offer an approval against the previous version.
+    if (existingId && existingRound < Number(round)) {
+        try {
+            const oldChannelId = caseRec?.audit?.channelId || entry.audit?.channelId || channelId;
+            const oldChannel = await client.channels.fetch(oldChannelId).catch(() => null);
+            const oldMessage = await oldChannel?.messages?.fetch(existingId).catch(() => null);
+            await oldMessage?.delete().catch(() => {});
+        } catch { /* old panel cleanup is best effort */ }
+    }
+
     if (mode === 'shadow') {
         shadowMessages.set(keyOf(topicId, caseIdx), { id: message.id, round });
     } else {
@@ -248,10 +259,14 @@ async function approveAudit(interaction, db, parsed, target) {
 
     const actor = { discordId: interaction.user.id, name: by };
     let result = null;
+    let drdbIssue = '';
     try {
         const { releaseAutopsyBodyDrdb, releaseAutopsyDistribution } = await import('./deployAutopsyReply.js');
         if (parsed.kind === 'body') {
-            await releaseAutopsyBodyDrdb({ db, requestTopicId: parsed.topicId, caseIdx: parsed.caseIdx, actor });
+            const drdb = await releaseAutopsyBodyDrdb({ db, requestTopicId: parsed.topicId, caseIdx: parsed.caseIdx, actor });
+            if (drdb && drdb.ok === false && !drdb.skipped) {
+                drdbIssue = ` DRDB filing failed (${drdb.reason || drdb.detail || 'unknown'}) and will retry.`;
+            }
             const cases = (await db.ref(`autopsy-requested/${parsed.topicId}/cases`).once('value')).val() || {};
             if (collectionAudit(cases).allResolved) {
                 result = await releaseAutopsyDistribution({
@@ -274,7 +289,7 @@ async function approveAudit(interaction, db, parsed, target) {
         : (parsed.kind === 'body'
             ? 'Approved. This body is complete; the collection releases when every body is approved or cancelled.'
             : `Approved. Release pending: ${result?.reason || 'queued'}.`);
-    return ephemeral(interaction, msg);
+    return ephemeral(interaction, msg + drdbIssue);
 }
 
 export async function handleAuditButton(interaction) {
@@ -293,6 +308,12 @@ export async function handleAuditButton(interaction) {
     const target = await readTarget(db, parsed.topicId, parsed.caseIdx);
     if (!target) {
         await ephemeral(interaction, 'Case not found.');
+        return true;
+    }
+
+    const currentRound = Number(target.audit?.round) || 1;
+    if (Number(parsed.round) !== currentRound) {
+        await ephemeral(interaction, `This panel is round ${parsed.round}; the report is now on round ${currentRound}. Use the current panel.`);
         return true;
     }
 
@@ -339,6 +360,18 @@ export async function handleAuditModal(interaction) {
     const target = await readTarget(db, parsed.topicId, parsed.caseIdx);
     if (!target) {
         await interaction.editReply({ content: 'Case not found.' });
+        return true;
+    }
+
+    const currentRound = Number(target.audit?.round) || 1;
+    if (Number(parsed.round) !== currentRound) {
+        await interaction.editReply({ content: `This panel is round ${parsed.round}; the report is now on round ${currentRound}. Use the current panel.` });
+        return true;
+    }
+
+    const submittedBy = target.audit?.submittedByDiscordId;
+    if (submittedBy && submittedBy === interaction.user.id && !isOwnerOrWhitelisted(interaction)) {
+        await interaction.editReply({ content: 'You submitted this report; another supervisor must review it.' });
         return true;
     }
 

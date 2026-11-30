@@ -925,7 +925,7 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
         });
     }
 
-    if (mode !== 'off') {
+    if (!isRelease && mode !== 'off') {
         try {
             const { postBodyAudit } = await import('./autopsyAuditActions.js');
             await postBodyAudit({ db, mode, kind: isMulti ? 'body' : 'single', topicId: key, caseIdx, entry, caseRec, round: nextRound });
@@ -1142,7 +1142,9 @@ export async function releaseAutopsyEntry({ db, client, key, entry, ref, reportD
     const privateLspdDelivery = isPrivateEntry && (entry.deliveryDRDB === true || isLspdCase);
     const meStepName = meFormStepName(sharedBatch, caseIdx);
     if (skipDrdb) {
-        await finishCompletionStep(completedTopicId, meStepName, true, 'Filed per body on approval');
+        // The per-body approval already recorded this body's ME step. Never
+        // overwrite it here: a failed filing must stay failed so the sweep can
+        // retry it.
         await progress.addStep('LSPD ME Form', 'skip', 'Filed per body');
     } else if (isPrivateEntry && !privateLspdDelivery) {
         await finishCompletionStep(completedTopicId, meStepName, true, 'Private case — not an LSPD DRDB delivery');
@@ -1493,7 +1495,7 @@ export async function releaseAutopsyBodyDrdb({ db, requestTopicId, caseIdx, acto
     // Only LSPD/DRDB bodies file the ME liaison form; other factions use the
     // agency forum reply handled by the collection release.
     const { isLspdAutopsyTarget } = await import('./lspdAutopsyNotice.js');
-    if (!entry.deliveryDRDB && !isLspdAutopsyTarget(entry)) return { ok: true, skipped: 'not_lspd' };
+    if (!entry.deliveryDRDB && !entry.lspdTopicId && !isLspdAutopsyTarget(entry)) return { ok: true, skipped: 'not_lspd' };
 
     const bbCode = caseRec.completedBbCode;
     const reportAuthorId = caseRec.reportAuthorId;
