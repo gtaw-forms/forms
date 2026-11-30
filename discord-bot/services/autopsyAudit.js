@@ -64,6 +64,21 @@ export function auditEnabled() {
     return auditMode() !== 'off';
 }
 
+const DEFAULT_LIVE_CHANNEL = '1577056249445486652';   // autopsy-dev
+const DEFAULT_SHADOW_CHANNEL = '1538008459445010502'; // assignment-test-channel
+
+/** Channel for the current mode (live channel also for `off`; callers gate). */
+export function auditChannelId(mode = auditMode()) {
+    const live = String(process.env.AUTOPSY_AUDIT_CHANNEL_ID || DEFAULT_LIVE_CHANNEL).trim();
+    const shadow = String(process.env.AUTOPSY_AUDIT_SHADOW_CHANNEL_ID || DEFAULT_SHADOW_CHANNEL).trim();
+    return mode === 'shadow' ? shadow : live;
+}
+
+/** Supervisor role used for the per-body embed ping. */
+export function auditRoleId() {
+    return String(process.env.PHMC_SUPERVISOR_ROLE_ID || '860257102324301864').trim();
+}
+
 /** Normalise a stored state; anything unrecognised becomes ''. */
 export function normalizeAuditState(raw) {
     const state = String(raw || '').toLowerCase();
@@ -116,6 +131,24 @@ export function collectionAudit(cases = {}) {
         allResolved: total > 0 && counts.approved > 0 && (counts.approved + counts.cancelled) === total,
         blocked: counts.changes_requested + counts.rejected + counts.pending,
     };
+}
+
+/**
+ * Request-level rollup written to `autopsy-requested/<topicId>/auditState` for a
+ * mass collection. The web query only indexes the top-level field, so the
+ * per-body states must be summarised here: changes wins (visibility), otherwise
+ * any unsubmitted/pending body is pending, and a fully approved/cancelled
+ * collection is approved.
+ * @returns {''|'pending'|'changes_requested'|'approved'}
+ */
+export function collectionAuditState(cases = {}) {
+    const r = collectionAudit(cases);
+    if (r.total === 0) return '';
+    if (r.changes_requested > 0) return 'changes_requested';
+    if (r.rejected > 0) return 'pending'; // triage needed; keep it visible
+    if (r.pending > 0 || r.outstanding > 0) return 'pending';
+    if (r.allResolved) return 'approved';
+    return 'pending';
 }
 
 export function statusLabel(status) {

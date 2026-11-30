@@ -10,6 +10,8 @@ import { describe, it, expect } from 'vitest';
 import {
     bodyAuditStatus,
     collectionAudit,
+    collectionAuditState,
+    auditChannelId,
     normalizeAuditState,
     buildAuditCustomId,
     buildAuditModalCustomId,
@@ -117,6 +119,67 @@ describe('collectionAudit', () => {
         const r = collectionAudit({ _meta: { completedAt: 'x' }, 0: { completedAt: 'x' } });
         expect(r.total).toBe(1);
         expect(r.pending).toBe(1);
+    });
+});
+
+describe('collectionAuditState (request-level rollup)', () => {
+    it('reports changes above everything else', () => {
+        expect(collectionAuditState({
+            0: { completedAt: 'x', auditState: 'approved' },
+            1: { completedAt: 'x', auditState: 'changes_requested' },
+        })).toBe('changes_requested');
+    });
+
+    it('is pending while any body is unsubmitted or pending', () => {
+        expect(collectionAuditState({
+            0: { completedAt: 'x', auditState: 'approved' },
+            1: { completedAt: 'x' },
+        })).toBe('pending');
+        expect(collectionAuditState({
+            0: { completedAt: 'x', auditState: 'approved' },
+            1: {},
+        })).toBe('pending');
+    });
+
+    it('is approved when every body is approved', () => {
+        expect(collectionAuditState({
+            0: { completedAt: 'x', auditState: 'approved' },
+            1: { completedAt: 'x', approvedAt: 'x' },
+        })).toBe('approved');
+    });
+
+    it('is approved with approved + cancelled bodies', () => {
+        expect(collectionAuditState({
+            0: { completedAt: 'x', auditState: 'approved' },
+            1: { completedAt: 'x', auditState: 'cancelled' },
+        })).toBe('approved');
+    });
+
+    it('keeps an all-cancelled collection pending (nothing to release)', () => {
+        expect(collectionAuditState({
+            0: { completedAt: 'x', auditState: 'cancelled' },
+        })).toBe('pending');
+    });
+
+    it('is empty with no bodies', () => {
+        expect(collectionAuditState({})).toBe('');
+    });
+});
+
+describe('auditChannelId', () => {
+    it('selects the live and shadow channels', () => {
+        const live = process.env.AUTOPSY_AUDIT_CHANNEL_ID;
+        const shadow = process.env.AUTOPSY_AUDIT_SHADOW_CHANNEL_ID;
+        delete process.env.AUTOPSY_AUDIT_CHANNEL_ID;
+        delete process.env.AUTOPSY_AUDIT_SHADOW_CHANNEL_ID;
+        try {
+            expect(auditChannelId('live')).toBe('1577056249445486652');
+            expect(auditChannelId('off')).toBe('1577056249445486652');
+            expect(auditChannelId('shadow')).toBe('1538008459445010502');
+        } finally {
+            if (live !== undefined) process.env.AUTOPSY_AUDIT_CHANNEL_ID = live;
+            if (shadow !== undefined) process.env.AUTOPSY_AUDIT_SHADOW_CHANNEL_ID = shadow;
+        }
     });
 });
 
