@@ -1,21 +1,17 @@
 import * as Sentry from "@sentry/react";
-import { httpsCallableFromURL, getFunctions } from 'firebase/functions';
+import { auth } from '../firebase';
 
 /**
- * Image uploads go through the `uploadImageProxy` Cloud Function, which files
- * every image in the `Coroners` album on ImgLink.cc. The API key stays
- * server-side; the browser only ever sends base64 to the callable.
+ * Image uploads go to the morgue-api on the VPS over TLS, which files
+ * every image in the `Coroners` album on ImgLink.cc. Auth is the user's
+ * Firebase ID token (Bearer), verified server-side with the Admin SDK.
  */
 
-const uploadImageProxyCallable = () => {
-  const url = 'https://europe-west4-gtaw-forms.cloudfunctions.net/uploadImageProxy';
-  return httpsCallableFromURL(getFunctions(), url);
-};
+const API_UPLOAD_URL = 'https://api.frosty-dev.uk/api/image/upload';
 
-// P2 (j) cost plan: pre-flight reject before invoking the proxy. The callable
-// hard-caps at a 10 MB request, so a ~7 MB base64 ceiling (~5 MB raw file)
-// fails fast locally instead of burning a 512MiB/120s invocation on a
-// deterministic failure.
+// Size pre-flights: reject before the upload. The API caps the base64 payload
+// at 12 MB, so a ~7 MB base64 ceiling (~5 MB raw file) fails fast locally
+// instead of burning server time and bandwidth on a deterministic failure.
 const MAX_PROXY_BASE64_LEN = 7 * 1024 * 1024;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
@@ -40,19 +36,40 @@ const readFileAsBase64 = (file) => new Promise((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 
-const callUploadImageProxy = async (image) => {
+const callImageUploadApi = async (image) => {
   // Single choke point: covers File and data-URL paths alike.
   assertUploadableSize(image);
-  const uploadProxy = uploadImageProxyCallable();
-  const result = await uploadProxy({ image });
-  return result.data;
+  const idToken = await auth.currentUser?.getIdToken();
+  if (!idToken) {
+    throw new Error('You must be signed in to upload images.');
+  }
+  const response = await fetch(API_UPLOAD_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ image }),
+  });
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    // Non-JSON body (proxy error page) — fall through to the status error.
+  }
+  if (!response.ok || !data) {
+    const detail = data?.error || `the image host returned HTTP ${response.status}`;
+    console.error('[Upload] Image API upload failed:', response.status, detail);
+    throw new Error(`Image upload failed: ${detail}`);
+  }
+  return data;
 };
 
-/** Normalise the proxy response into the shape callers consume. */
+/** Normalise the API response into the shape callers consume. */
 const toUploadResult = (data) => {
   if (!data?.success || !data?.url) {
     const detail = data?.error || 'the image host returned no URL';
-    console.error('[Upload] ImgLink proxy upload failed:', detail);
+    console.error('[Upload] ImgLink API upload failed:', detail);
     throw new Error(`Image upload failed: ${detail}`);
   }
   return {
@@ -67,7 +84,7 @@ export const uploadImageToImgLink = async (file) => {
   try {
     assertFileSize(file);
     const base64Image = await readFileAsBase64(file);
-    const data = await callUploadImageProxy(base64Image);
+    const data = await callImageUploadApi(base64Image);
     return toUploadResult(data);
   } catch (error) {
     console.error('[Upload] ImgLink upload failed:', error);
@@ -83,7 +100,7 @@ export const uploadDataUrlToImgLink = async (dataUrl) => {
       throw new Error('Image data is not a valid data URL.');
     }
     const base64Image = dataUrl.split(',')[1];
-    const data = await callUploadImageProxy(base64Image);
+    const data = await callImageUploadApi(base64Image);
     return toUploadResult(data);
   } catch (error) {
     console.error('[Upload] ImgLink upload failed:', error);

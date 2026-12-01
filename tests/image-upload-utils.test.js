@@ -1,33 +1,59 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-const { mockCallable } = vi.hoisted(() => ({ mockCallable: vi.fn() }));
+const { mockGetIdToken, authState } = vi.hoisted(() => ({
+    mockGetIdToken: vi.fn(),
+    authState: { signedIn: true },
+}));
 
-vi.mock('firebase/functions', () => ({
-    getFunctions: vi.fn(() => ({})),
-    httpsCallableFromURL: vi.fn(() => mockCallable),
+vi.mock('../src/firebase', () => ({
+    auth: {
+        get currentUser() {
+            return authState.signedIn ? { getIdToken: mockGetIdToken } : null;
+        },
+    },
 }));
 vi.mock('@sentry/react', () => ({ captureException: vi.fn() }));
 
 const { uploadImageToImgLink, uploadDataUrlToImgLink } = await import('../src/utils/imageUploadUtils');
 
+const API_URL = 'https://api.frosty-dev.uk/api/image/upload';
+
 const makeFile = (size = 16, name = 'xray.png') =>
     new File([new Uint8Array(size)], name, { type: 'image/png' });
 
-describe('imageUploadUtils (ImgLink proxy)', () => {
+const okJson = (body) => ({ ok: true, status: 200, json: async () => body });
+const errJson = (status, body) => ({ ok: false, status, json: async () => body });
+
+const lastFetchCall = () => {
+    const mockFetch = globalThis.fetch;
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockFetch.mock.calls[0][0]).toBe(API_URL);
+    const init = mockFetch.mock.calls[0][1];
+    expect(init.method).toBe('POST');
+    expect(init.headers.Authorization).toBe('Bearer test-id-token');
+    return JSON.parse(init.body);
+};
+
+describe('imageUploadUtils (morgue-api)', () => {
     beforeEach(() => {
-        mockCallable.mockReset();
+        authState.signedIn = true;
+        mockGetIdToken.mockReset().mockResolvedValue('test-id-token');
+        vi.stubGlobal('fetch', vi.fn());
         vi.spyOn(console, 'error').mockImplementation(() => {});
     });
 
-    it('returns the ImgLink url/thumb/viewer from the proxy', async () => {
-        mockCallable.mockResolvedValue({
-            data: {
-                success: true,
-                url: 'https://imglink.cc/cdn/abc123.png',
-                thumb: 'https://imglink.cc/cdn/medium/abc123.webp',
-                viewer: 'https://imglink.cc/i/abc123',
-            },
-        });
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
+
+    it('returns the ImgLink url/thumb/viewer from the API', async () => {
+        globalThis.fetch.mockResolvedValue(okJson({
+            success: true,
+            url: 'https://imglink.cc/cdn/abc123.png',
+            thumb: 'https://imglink.cc/cdn/medium/abc123.webp',
+            viewer: 'https://imglink.cc/i/abc123',
+        }));
 
         const result = await uploadImageToImgLink(makeFile());
 
@@ -36,16 +62,13 @@ describe('imageUploadUtils (ImgLink proxy)', () => {
             thumb: 'https://imglink.cc/cdn/medium/abc123.webp',
             viewer: 'https://imglink.cc/i/abc123',
         });
-        expect(mockCallable).toHaveBeenCalledTimes(1);
-        const payload = mockCallable.mock.calls[0][0];
-        expect(typeof payload.image).toBe('string');
-        expect(payload.image.length).toBeGreaterThan(0);
-        // The proxy ignores service; the client must not send host credentials.
-        expect(payload.service).toBeUndefined();
+        const body = lastFetchCall();
+        expect(typeof body.image).toBe('string');
+        expect(body.image.length).toBeGreaterThan(0);
     });
 
     it('falls back to the full url when no thumbnail is returned', async () => {
-        mockCallable.mockResolvedValue({ data: { success: true, url: 'https://imglink.cc/cdn/abc123.png' } });
+        globalThis.fetch.mockResolvedValue(okJson({ success: true, url: 'https://imglink.cc/cdn/abc123.png' }));
         await expect(uploadImageToImgLink(makeFile())).resolves.toEqual({
             url: 'https://imglink.cc/cdn/abc123.png',
             thumb: 'https://imglink.cc/cdn/abc123.png',
@@ -53,35 +76,43 @@ describe('imageUploadUtils (ImgLink proxy)', () => {
         });
     });
 
-    it('rejects oversized files before calling the proxy', async () => {
+    it('rejects oversized files before calling the API', async () => {
         await expect(uploadImageToImgLink(makeFile(5 * 1024 * 1024 + 1)))
             .rejects.toThrow(/too large/i);
-        expect(mockCallable).not.toHaveBeenCalled();
+        expect(globalThis.fetch).not.toHaveBeenCalled();
     });
 
-    it('surfaces proxy errors (e.g. the hourly limit) to the caller', async () => {
-        mockCallable.mockRejectedValue(new Error("The image host's hourly upload limit has been reached."));
+    it('surfaces API errors (e.g. the hourly limit) to the caller', async () => {
+        globalThis.fetch.mockResolvedValue(
+            errJson(429, { success: false, error: "The image host's hourly upload limit has been reached." })
+        );
         await expect(uploadImageToImgLink(makeFile()))
             .rejects.toThrow(/hourly upload limit/i);
     });
 
     it('treats a success response without a url as a failure', async () => {
-        mockCallable.mockResolvedValue({ data: { success: false, error: 'storage limit reached' } });
+        globalThis.fetch.mockResolvedValue(okJson({ success: false, error: 'storage limit reached' }));
         await expect(uploadImageToImgLink(makeFile())).rejects.toThrow(/storage limit reached/i);
     });
 
+    it('requires a signed-in user', async () => {
+        authState.signedIn = false;
+        await expect(uploadImageToImgLink(makeFile())).rejects.toThrow(/signed in/i);
+        expect(globalThis.fetch).not.toHaveBeenCalled();
+    });
+
     it('uploads a data URL and strips the prefix', async () => {
-        mockCallable.mockResolvedValue({ data: { success: true, url: 'https://imglink.cc/cdn/card.png' } });
+        globalThis.fetch.mockResolvedValue(okJson({ success: true, url: 'https://imglink.cc/cdn/card.png' }));
         const dataUrl = `data:image/png;base64,${Buffer.from('fake-png-bytes').toString('base64')}`;
 
         const result = await uploadDataUrlToImgLink(dataUrl);
 
         expect(result.url).toBe('https://imglink.cc/cdn/card.png');
-        expect(mockCallable.mock.calls[0][0].image).toBe(Buffer.from('fake-png-bytes').toString('base64'));
+        expect(lastFetchCall().image).toBe(Buffer.from('fake-png-bytes').toString('base64'));
     });
 
     it('rejects a non-data-URL string', async () => {
         await expect(uploadDataUrlToImgLink('not-a-data-url')).rejects.toThrow(/valid data URL/i);
-        expect(mockCallable).not.toHaveBeenCalled();
+        expect(globalThis.fetch).not.toHaveBeenCalled();
     });
 });
