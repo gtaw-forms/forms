@@ -69,8 +69,6 @@ tools/*
 !tools/mirror-scheduled-reports.mjs
 # Cloud Functions gen2 post-incident triage (are containers starting?)
 !tools/probe-functions.mjs
-# authenticated smoke test of the image upload proxy (bot-style ID token)
-!tools/verify-upload-proxy.mjs
 tools/service-account.json
 docs/
 

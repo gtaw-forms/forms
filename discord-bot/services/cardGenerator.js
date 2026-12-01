@@ -136,9 +136,9 @@ export async function generateBusinessCard(characterName, rank, phoneNumber = ''
 }
 
 /**
- * Upload a rendered card buffer for a shareable URL, routed through the
- * uploadImageProxy Cloud Function (Google Cloud egress) which files it in the
- * ImgLink.cc `Coroners` album. Fail-open: returns null on any error —
+ * Upload a rendered card buffer for a shareable URL, routed through the VPS
+ * image endpoint (morgue-api `/api/image/upload`, loopback) which files it in
+ * the ImgLink.cc `Coroners` album. Fail-open: returns null on any error —
  * callers must still deliver the native attachment.
  *
  * @param {Buffer} buffer — PNG bytes

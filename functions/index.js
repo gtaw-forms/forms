@@ -66,7 +66,6 @@ setGlobalOptions({
 export * from './src/auth/index.js';
 export * from './src/maintenance/index.js';
 export * from './src/reports/index.js';
-export * from './src/utils/media.js';
 export * from './src/utils/proxy.js';
 export * from './src/webhooks/index.js';
 

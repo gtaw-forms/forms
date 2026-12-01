@@ -51,19 +51,21 @@ injects it as `process.env.PHMC_CONFIG` (a JSON string).
 | `ADMIN_ACTION_WEBHOOK_URL` | string | `sendWebhook` fallback | Secondary default webhook |
 | `GTAWORLD_CLIENT_ID` | string | `processGtaWorldAuth` / `validateGtaWorldToken` / `getPublicConfig` | GTA World OAuth — **public** id (returned to the client) |
 | `GTAWORLD_CLIENT_SECRET` | string | OAuth token exchange | GTA World OAuth — **private**, never leaves the function |
-| `IMGLINK_API_KEY` | string | media proxy (`media.js`) | ImgLink.cc uploads — every image is filed in the `Coroners` album |
+| `IMGLINK_API_KEY` | string | VPS morgue-api (NOT functions) | ImgLink.cc uploads — every image is filed in the `Coroners` album. Lives in the VPS `.env`; removed from `PHMC_CONFIG` 2026-12-01 |
 
 ### Image hosting (ImgLink.cc)
 
-`uploadImageProxy` is the single egress point for every uploaded image (web app
-forms, autopsy request screenshots, bot-rendered `/card` images). It uploads to
-`https://imglink.cc/api/v1/upload` with `album=Coroners` and returns
-`{ success, url, thumb, viewer, id }`.
+The VPS morgue-api endpoint `POST /api/image/upload` is the single egress
+point for every uploaded image (web app forms over TLS with a Firebase ID
+token, autopsy request screenshots, bot-rendered `/card` images over
+loopback). It uploads to `https://imglink.cc/api/v1/upload` with
+`album=Coroners` and returns `{ success, url, thumb, viewer, id }`.
+The `uploadImageProxy` Cloud Function was deleted 2026-12-01.
 
 - Key: dashboard → **API Keys** → Generate New Key (`imglink.cc/dashboard`).
-- Add it to `PHMC_CONFIG` as `IMGLINK_API_KEY` (`firebase functions:secrets:set PHMC_CONFIG`).
+- Set it as `IMGLINK_API_KEY` in the VPS `.env` (`/opt/phmc-bot/discord-bot/.env`, mode 600), then `pm2 restart morgue-api`.
 - Limits (verified account): 50 MB/file, 100 uploads/hour shared with website
-  uploads, 10 GB storage. The callable's 10 MB request cap and the client's 5 MB
+  uploads, 10 GB storage. The API's 12 MB base64 cap and the client's 5 MB
   pre-flight guard bite long before the file-size limit.
 - The retired `IMGBB_API_KEY` / `IMGUR_*` entries are no longer read; remove them
   from the secret once the ImgLink rollout is confirmed.
