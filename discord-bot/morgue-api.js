@@ -4,6 +4,9 @@ import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { randomUUID, createHash } from 'crypto';
 import { getFactionRoster } from './services/ucpRoster.js';
+import { uploadImageToImgLink } from './services/imageUpload.js';
+import { initializeApp as initAdminApp, getApps as getAdminApps, cert as adminCert } from 'firebase-admin/app';
+import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -343,7 +346,7 @@ const app = express();
 // the tight 1mb cap so the general DoS posture is unchanged.
 const jsonDefault = express.json({ limit: '1mb' });
 const jsonBulk = express.json({ limit: '25mb' });
-const BULK_PATHS = new Set(['/api/morgue/bulk', '/api/reports/bulk']);
+const BULK_PATHS = new Set(['/api/morgue/bulk', '/api/reports/bulk', '/api/image/upload']);
 app.use((req, res, next) => {
     if (req.method === 'POST' && BULK_PATHS.has(req.path)) return jsonBulk(req, res, next);
     return jsonDefault(req, res, next);
@@ -564,7 +567,7 @@ async function sendIpBanAlert(ip, reason) {
 app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'x-api-key, content-type');
+    res.setHeader('Access-Control-Allow-Headers', 'x-api-key, content-type, authorization');
     if (req.method === 'OPTIONS') return res.sendStatus(204);
     next();
 });
@@ -2293,6 +2296,69 @@ app.get('/api/ucp/faction-roster', validateApiKey, rateLimiter, async (req, res)
     } catch (err) {
         console.error('[MORGUE-API] UCP roster fetch failed:', err.message);
         res.status(502).json({ ok: false, error: err.message });
+    }
+});
+
+// ── Image upload (moved off the uploadImageProxy Cloud Function) ──
+let _adminAuth = null;
+function adminAuthOrNull() {
+    if (_adminAuth) return _adminAuth;
+    try {
+        if (!getAdminApps().length) {
+            const keyPath = process.env.FIREBASE_ADMIN_KEY_PATH;
+            if (!keyPath || !existsSync(keyPath)) return null;
+            initAdminApp({ credential: adminCert(JSON.parse(readFileSync(keyPath, 'utf-8'))) });
+        }
+        _adminAuth = getAdminAuth();
+    } catch (err) {
+        console.warn('[MORGUE-API] admin auth init failed:', err.message);
+        return null;
+    }
+    return _adminAuth;
+}
+
+/**
+ * POST /api/image/upload  { image: <base64> }
+ * Auth: Firebase ID token (Bearer, browser/bot) or a read/write API key.
+ * Files the image in the ImgLink "Coroners" album; returns { url, thumb, viewer }.
+ */
+app.post('/api/image/upload', async (req, res) => {
+    const { image } = req.body || {};
+    if (typeof image !== 'string' || image.length === 0) {
+        return res.status(400).json({ success: false, error: "The request must include an 'image' base64 string." });
+    }
+    if (image.length > 12 * 1024 * 1024) {
+        return res.status(413).json({ success: false, error: 'Image payload is too large.' });
+    }
+
+    let caller = null;
+    const authz = String(req.headers.authorization || '');
+    if (authz.startsWith('Bearer ')) {
+        const authSdk = adminAuthOrNull();
+        if (authSdk) {
+            try {
+                const decoded = await authSdk.verifyIdToken(authz.slice(7));
+                caller = decoded.uid;
+            } catch { /* fall through to key auth */ }
+        }
+    }
+    if (!caller) {
+        const key = req.headers['x-api-key'];
+        if (!key || !(API_KEYS.includes(key) || WRITE_KEYS.includes(key))) {
+            return res.status(401).json({ success: false, error: 'Authentication required (Bearer Firebase ID token or x-api-key).' });
+        }
+        caller = 'api-key';
+    }
+
+    try {
+        const raw = image.includes(',') && image.startsWith('data:') ? image.slice(image.indexOf(',') + 1) : image;
+        const buffer = Buffer.from(raw, 'base64');
+        const result = await uploadImageToImgLink(buffer);
+        console.log(`[MORGUE-API] image upload ok caller=${caller} bytes=${buffer.length} id=${result.id || '-'}`);
+        res.json(result);
+    } catch (err) {
+        console.error('[MORGUE-API] image upload failed:', err.message);
+        res.status(502).json({ success: false, error: err.message });
     }
 });
 

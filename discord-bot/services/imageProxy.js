@@ -1,16 +1,13 @@
 /**
- * imageProxy.js — route bot image uploads through the deployed uploadImageProxy
- * Cloud Function (europe-west4) so traffic egresses from Google Cloud instead
- * of the VPS. The function uploads to ImgLink.cc into the `Coroners` album;
- * the API key lives server-side in PHMC_CONFIG and never reaches the bot.
+ * imageProxy.js — route bot image uploads to the VPS image endpoint
+ * (/api/image/upload on morgue-api), which files them in the ImgLink "Coroners"
+ * album. The ImgLink key lives in the VPS .env, so no Cloud Function runs for a
+ * bot upload and the key never touches Firebase.
  *
- * Auth: mint a Firebase custom token with the admin SDK, exchange it for an
- * ID token, then call the v2 callable endpoint ({ data } -> { result }).
+ * Auth: mint a Firebase custom token with the admin SDK, exchange it for an ID
+ * token, then send it as a Bearer token — the VPS verifies it with its admin SDK.
  * Fail-open: every step degrades to null — callers must still deliver their
  * primary payload (e.g. /card's native attachment).
- *
- * No new secrets: the web API key below is a public client key (also shipped
- * in the web bundle); server auth comes from the admin SDK key on the VPS.
  */
 
 import firebase from './firebase.js';
@@ -19,7 +16,8 @@ import { getAuth } from 'firebase-admin/auth';
 const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'gtaw-forms';
 // Public Firebase web client key (NOT a secret — same value the web app ships).
 const WEB_API_KEY = process.env.FIREBASE_WEB_API_KEY || 'AIzaSyD8HnchqbNsvcAs1PRvi6xCFXlMZUof9Ok';
-const FUNCTION_URL = `https://europe-west4-${PROJECT_ID}.cloudfunctions.net/uploadImageProxy`;
+// Local VPS endpoint (morgue-api). Loopback: no TLS needed, no function.
+const UPLOAD_URL = process.env.PHMC_IMAGE_API_URL || 'http://127.0.0.1:3001/api/image/upload';
 
 /** Mint a Firebase ID token for the bot via custom-token exchange. */
 async function mintIdToken() {
@@ -51,23 +49,24 @@ async function mintIdToken() {
 export async function uploadViaProxy(buffer, service = 'imglink') {
     try {
         const idToken = await mintIdToken();
-        const res = await fetch(FUNCTION_URL, {
+        const res = await fetch(UPLOAD_URL, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 Authorization: `Bearer ${idToken}`,
             },
-            body: JSON.stringify({ data: { image: buffer.toString('base64'), service } }),
+            body: JSON.stringify({ image: buffer.toString('base64'), service }),
             signal: AbortSignal.timeout(45000),
         });
         if (!res.ok) {
-            console.warn(`[IMG-PROXY] Function HTTP ${res.status} — continuing without URL`);
+            const detail = await res.text().catch(() => '');
+            console.warn(`[IMG-PROXY] VPS HTTP ${res.status} ${detail.slice(0, 120)} — continuing without URL`);
             return null;
         }
         const data = await res.json().catch(() => null);
-        const url = data?.result?.url || null;
+        const url = data?.url || null;
         if (!url) {
-            console.warn(`[IMG-PROXY] No URL (err: ${data?.result?.error || data?.error?.message || 'unknown'}) — continuing without URL`);
+            console.warn(`[IMG-PROXY] No URL (err: ${data?.error || 'unknown'}) — continuing without URL`);
         }
         return url;
     } catch (err) {
