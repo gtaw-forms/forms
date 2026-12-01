@@ -308,6 +308,18 @@ export const processGtaWorldAuth = onCall({
                 statusText: userResponse.statusText,
                 body: userData
             });
+            // 403 'Invalid scope' means UCP issued a token without user-read
+            // scope (seen live 2026-11-30 during a UCP degradation window:
+            // fresh tokens rejected while the token endpoint itself took
+            // 17-18s vs the normal ~600ms). This is NOT transient-retryable
+            // with the same code — the frontend retries functions/internal
+            // with the identical authorization code, which UCP has already
+            // consumed, turning every retry into a guaranteed 'code revoked'
+            // failure. Surface it as invalid-argument (no retry) with a
+            // re-approval action so the user can self-heal once UCP recovers.
+            if (userResponse.status === 403) {
+                throw new functions.https.HttpsError('invalid-argument', 'GTA World rejected the login token (Invalid scope). Please revoke PHMC Tools in the UCP developer settings and log in again to re-approve access.', userData);
+            }
             throw new functions.https.HttpsError('internal', `GTA World API user profile request failed (HTTP ${userResponse.status}): ${userResponse.statusText}`, userData);
         }
         
