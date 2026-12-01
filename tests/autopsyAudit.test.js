@@ -370,8 +370,8 @@ describe('auditChannelId', () => {    it('selects the live and shadow channels',
         delete process.env.AUTOPSY_AUDIT_CHANNEL_ID;
         delete process.env.AUTOPSY_AUDIT_SHADOW_CHANNEL_ID;
         try {
-            expect(auditChannelId('live')).toBe('1577056249445486652');
-            expect(auditChannelId('off')).toBe('1577056249445486652');
+            expect(auditChannelId('live')).toBe('1367217501137797252');
+            expect(auditChannelId('off')).toBe('1367217501137797252');
             expect(auditChannelId('shadow')).toBe('1538008459445010502');
         } finally {
             if (live !== undefined) process.env.AUTOPSY_AUDIT_CHANNEL_ID = live;

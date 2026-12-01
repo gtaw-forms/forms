@@ -64,8 +64,8 @@ export function auditEnabled() {
     return auditMode() !== 'off';
 }
 
-const DEFAULT_LIVE_CHANNEL = '1577056249445486652';   // autopsy-dev
-const DEFAULT_SHADOW_CHANNEL = '1538008459445010502'; // assignment-test-channel
+const DEFAULT_LIVE_CHANNEL = '1367217501137797252';   // PHMC #fmp-autopsies
+const DEFAULT_SHADOW_CHANNEL = '1538008459445010502'; // assignment-test-channel (dev)
 
 /** Channel for the current mode (live channel also for `off`; callers gate). */
 export function auditChannelId(mode = auditMode()) {
