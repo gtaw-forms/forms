@@ -1,10 +1,26 @@
 import { db } from '../utils/firebase.js';
 import { sendWebhook } from '../utils/helpers.js';
 
-const FACTION_DATA_URL = "https://ucp.gta.world/view/faction/364/populate?draw=2&columns[0][data]=actions&columns[0][name]=actions&columns[0][searchable]=true&columns[0][orderable]=true&columns[0][search][value]=&columns[0][search][regex]=false&columns[1][data]=id&columns[1][name]=characters.id&columns[1][searchable]=true&columns[1][orderable]=true&columns[1][search][value]=&columns[1][search][regex]=false&columns[2][data]=name&columns[2][name]=name&columns[2][searchable]=true&columns[2][orderable]=true&columns[2][search][value]=&columns[2][search][regex]=false&columns[3][data]=rank&columns[3][name]=rank&columns[3][searchable]=true&columns[3][orderable]=true&columns[3][search][value]=&columns[3][search][regex]=false&columns[4][data]=scriptrank&columns[4][name]=scriptrank&columns[4][searchable]=true&columns[4][orderable]=true&columns[4][search][value]=&columns[4][search][regex]=false&columns[5][data]=lastduty&columns[5][name]=lastduty&columns[5][searchable]=true&columns[5][orderable]=true&columns[5][search][value]=&columns[5][search][regex]=false&columns[6][data]=lastonline&columns[6][name]=lastonline&columns[6][searchable]=true&columns[6][orderable]=true&columns[6][search][value]=&columns[6][search][regex]=false&columns[7][data]=abas&columns[7][name]=abas&columns[7][searchable]=true&columns[7][orderable]=true&columns[7][search][value]=&columns[7][search][regex]=false&order[0][column]=3&order[0][dir]=desc&start=0&length=1000&search[value]=&search[regex]=false&type=members&filters=&searchTerm=";
+// UCP overhauled its app (2026-11-30): the old DataTables populate endpoint
+// 404s, and the faction page is now an Inertia SPA whose roster ships inside
+// the page's data-page JSON. members_per_page=1000 returns the whole roster in
+// a single response (62 members on 2026-12-01), so no pagination loop is needed.
+const UCP_ORIGIN = 'https://ucp.gta.world';
+const FACTION_ROSTER_PATH = '/factions/364?members_direction=desc&members_page=1&members_per_page=1000&members_sort=rank&tab=members';
 
 const RTDB_PATH = '/factions/364/members';
 const AUTH_STATE_PATH = '/factions/364/ucp_auth_state';
+
+/** Pull the Inertia page object out of a rendered UCP page. */
+function extractInertiaPage(html) {
+    const match = html.match(/<script[^>]*\bdata-page\b[^>]*>([\s\S]*?)<\/script>/i);
+    if (!match) return null;
+    try {
+        return JSON.parse(match[1]);
+    } catch {
+        return null;
+    }
+}
 
 /**
  * Syncs faction data from GTA World UCP to Firebase RTDB.
@@ -32,33 +48,44 @@ export const syncFactionMembers = async (triggerSource = 'scheduled') => {
         }
         const authData = authSnapshot.val();
 
-        // 2. Prepare Cookies
+        // 2. Prepare Cookies (only GTA World cookies belong in this header)
         if (!authData.cookies || !Array.isArray(authData.cookies)) {
             throw new Error("Invalid Auth State format in database.");
         }
         const cookieHeader = authData.cookies
+            .filter(c => c && c.name && String(c.domain || '').includes('gta.world'))
             .map(c => `${c.name}=${c.value}`)
             .join('; ');
 
-        // 3. Fetch Data from UCP
-        const response = await fetch(FACTION_DATA_URL, {
+        // 3. Fetch the roster page — Inertia SPA, roster lives in data-page JSON
+        const response = await fetch(UCP_ORIGIN + FACTION_ROSTER_PATH, {
             headers: {
                 'Cookie': cookieHeader,
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                'Accept': 'application/json, text/javascript, */*; q=0.01',
-                'X-Requested-With': 'XMLHttpRequest'
-            }
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+                'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                'Accept-Language': 'en-GB,en;q=0.9'
+            },
+            redirect: 'follow'
         });
 
+        if (response.status === 401 || response.status === 403) {
+            throw new Error("UCP Session Expired. Please refresh and upload a new auth state.");
+        }
         if (!response.ok) {
-            if (response.status === 401 || response.status === 302) {
-                throw new Error("UCP Session Expired. Please refresh and upload a new auth state.");
-            }
             throw new Error(`UCP Fetch Failed: ${response.status} ${response.statusText}`);
         }
+        // A signed-out session lands on the login page as a 200.
+        if (/\/login(?:$|[?#])/i.test(response.url || '')) {
+            throw new Error("UCP Session Expired. Please refresh and upload a new auth state.");
+        }
 
-        const data = await response.json();
-        const membersData = data?.data ?? [];
+        const html = await response.text();
+        const page = extractInertiaPage(html);
+        if (!page || page.component === 'auth/login') {
+            throw new Error("UCP Session Expired. Please refresh and upload a new auth state.");
+        }
+
+        const membersData = page?.props?.roster;
 
         if (!Array.isArray(membersData) || membersData.length === 0) {
             throw new Error("UCP returned no member data. Response might be invalid.");
@@ -69,30 +96,32 @@ export const syncFactionMembers = async (triggerSource = 'scheduled') => {
         const existingData = existingSnapshot.val() || {};
 
         // 5. Transform Data
+        // New UCP shape: { characterId, characterName, rank (number),
+        // rankName, lastLoginAt, lastDutyAt, abas, ... } — characterId is a
+        // first-class field now, no href parsing.
         const membersObject = membersData.reduce((acc, member) => {
-            const characterIdMatch = member.id ? String(member.id).match(/character\/(\d+)/) : null;
-            const characterId = characterIdMatch && characterIdMatch[1] ? parseInt(characterIdMatch[1], 10) : null;
+            const characterId = (member.characterId !== undefined && member.characterId !== null)
+                ? parseInt(member.characterId, 10)
+                : null;
+            if (!characterId || Number.isNaN(characterId)) return acc;
 
-            if (!characterId) return acc;
+            const characterName = String(member.characterName || '').trim() || null;
+            // UCP formats rankName with a trailing separator when there is no
+            // custom title ("Supervisor Medical Examiner -"); drop the orphan.
+            const rank = String(member.rankName || '').replace(/\s*-\s*$/, '').trim() || null;
+            const scriptRank = (member.rank !== undefined && member.rank !== null && member.rank !== '')
+                ? parseInt(member.rank, 10)
+                : null;
 
-            let characterName = (member.firstname && member.lastname) ? `${member.firstname.trim()} ${member.lastname.trim()}` : null;
-            if (!characterName && member.name) {
-                const nameMatch = String(member.name).match(/>([^<]+)</);
-                if (nameMatch && nameMatch[1]) characterName = nameMatch[1].trim();
-            }
-
-            const rank = member.rank ? String(member.rank).trim() : null;
-            const scriptRank = (member.scriptrank !== undefined) ? parseInt(member.scriptrank, 10) : null;
-
-            if (!characterName || !rank || scriptRank === null) return acc;
+            if (!characterName || !rank || scriptRank === null || Number.isNaN(scriptRank)) return acc;
 
             acc[characterId] = {
                 characterName,
                 rank,
                 scriptRank,
-                lastDuty: member.lastduty || null,
-                lastOnline: member.lastonline || null,
-                activity: member.abas || null,
+                lastDuty: member.lastDutyAt || null,
+                lastOnline: member.lastLoginAt || null,
+                activity: (member.abas !== undefined && member.abas !== null) ? String(member.abas) : null,
                 discordName: existingData[characterId]?.discordName || null,
                 discord: existingData[characterId]?.discord || null
             };
