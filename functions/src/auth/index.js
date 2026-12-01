@@ -464,6 +464,29 @@ export const processGtaWorldAuth = onCall({
         const processingTime = Date.now() - startTime;
         console.log(`[UnifiedAuth] Auth successful for ${finalUser.username}. Total time: ${processingTime}ms`);
 
+        // 6b. --- Login trace: persist the raw UCP body for later inspection ---
+        // (Discord truncates the raw-data embed at 3900 chars, and nothing was
+        // persisted before — see setup/AUTHENTICATION.md §6.) Non-fatal: a
+        // trace failure must never break the login itself.
+        let loginTracePath = null;
+        try {
+            const traceListRef = db.ref(`loginTraces/${finalUser.id}`);
+            const traceRef = await traceListRef.push({
+                at: new Date().toISOString(),
+                username: finalUser.username,
+                userData,
+            });
+            loginTracePath = traceRef.path.toString();
+            // Retention: keep the 5 most recent traces per account.
+            const allTraces = (await traceListRef.once('value')).val() || {};
+            const traceKeys = Object.keys(allTraces).sort();
+            if (traceKeys.length > 5) {
+                await Promise.all(traceKeys.slice(0, traceKeys.length - 5).map((k) => traceListRef.child(k).remove()));
+            }
+        } catch (traceErr) {
+            console.warn('[UnifiedAuth] Login trace write failed (non-fatal):', traceErr.message);
+        }
+
         return {
             success: true,
             token: {
@@ -475,6 +498,7 @@ export const processGtaWorldAuth = onCall({
             },
             firebaseCustomToken, // Shadow Token
             tokenError: tokenGenerationError, // Debug info
+            loginTracePath, // RTDB path of the persisted raw UCP body (null when the trace write failed)
             user: {
                 ...finalUser,
                 // Enhance user object with faction data directly

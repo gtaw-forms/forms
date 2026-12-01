@@ -93,6 +93,41 @@ OAuth payload and the faction roster (`factions/<id>/members`):
 > break credential resolution, e.g. Sarah Bell's `50230` is her account id, her
 > character is `156863`).
 
+## 6. UCP user payload (JSON shape)
+
+`processGtaWorldAuth` (`functions/src/auth/index.js:267-330`) fetches
+`GET https://ucp.gta.world/api/user` with the OAuth Bearer token. The body is
+`{ user: {...} }` or the object itself (`finalUser = userData.user || userData`).
+Field semantics (wrong assumptions here have caused real bugs):
+
+| Field | Meaning |
+|---|---|
+| `user.id` | **UCP account id, NOT a character id** (e.g. Sarah Bell's `50230` is her account; her character is `156863`) |
+| `user.username` | UCP account name |
+| `user.character[]` (or `user.characters[]`) | One entry per GTAW character: `{ id, memberid, firstname, lastname, name?, active? }`. `id` is *usually* the character id but is sometimes the account id or a stale id (e.g. Alyson Frost: OAuth `43132` vs roster `5573`). `memberid` is the account id. Entries may nest one level (`entry.character \|\| entry`) and flag the active char via `active` / `isActive` / `is_active` / `selected` |
+| `user.role.role_id` | GTAW staff role name (`Admin`, `Moderator`, …) or absent — never key off it for faction data |
+| `user.activeCharacter` | Optional active-character shortcut |
+
+The function enriches this before returning it to the client: `isFactionMember`,
+`faction: { characterId (= roster KEY), characterName, rank, scriptRank }`,
+`permissions[]`, `accessLevel`, `allFactionCharacters[]`. Roster matching
+(`resolveRosterCharacter`, `functions/src/auth/index.js:106-121`) tries
+`members[character.id]` first, then falls back to an exact case-insensitive
+name match — **the roster key is the source of truth**, never a stored id.
+
+Existing login dumps: the full raw body is posted (truncated to 3900 chars for
+Discord's 4096 limit) as `GTAW OAuth Raw Data Trace` via `DISCORD_WEBHOOK_FUNCTIONS`
+(`functions/src/auth/index.js:282-302`); the client posts the structured
+`GTAW User Login` embed via webhook-proxy type `auth`
+(`src/services/gtaWorldAuth.js:111-200`). Since 2026-12-01 the raw body is also
+persisted per login at `loginTraces/<ucpAccountId>/<pushKey>` =
+`{ at, username, userData }`, keeping the 5 most recent traces per account
+(`functions/src/auth/index.js`, `// 6b`), and the `GTAW User Login` embed
+carries the trace path in its `Full JSON` field (fresh logins only — session
+restores have no new trace). Neither is persisted to RTDB —
+`verified_admins/<id>.lastLogin` (elevated users only) is the sole stored
+login timestamp.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |

@@ -108,7 +108,7 @@ const getRedirectUri = () => {
     return `${window.location.origin}/#/auth/gta/callback`;
 };
 
-const sendLoginWebhook = async (userData, role) => {
+const sendLoginWebhook = async (userData, role, tracePath = null) => {
     try {
         // The webhook proxy is auth-gated (P0 (c) lockdown). Never fire it
         // before the Firebase custom-token sign-in has completed — it would
@@ -179,6 +179,13 @@ const sendLoginWebhook = async (userData, role) => {
             embed.fields.push({ name: 'All Characters', value: characterList, inline: false });
         }
 
+        // Pointer to the full raw UCP body persisted at login (RTDB loginTraces,
+        // retention: 5 most recent per account). Session restores have no fresh
+        // trace, so the field is omitted for those.
+        if (tracePath) {
+            embed.fields.push({ name: 'Full JSON', value: `\`${tracePath}\``, inline: false });
+        }
+
         const payload = { username: 'Login Bot', embeds: [embed] };
 
         try {
@@ -229,7 +236,7 @@ const waitForFirebaseUser = (timeoutMs = 5000) => {
  * OAuth callback (post custom-token) and the restored-session path (which can
  * have GTAW user data before Firebase persistence finishes restoring).
  */
-const sendLoginWebhookWhenReady = async (userData, role) => {
+const sendLoginWebhookWhenReady = async (userData, role, tracePath = null) => {
     try {
         if (!auth.currentUser) {
             const restored = await tryRestoreFirebaseAuth();
@@ -238,7 +245,7 @@ const sendLoginWebhookWhenReady = async (userData, role) => {
                 return;
             }
         }
-        await sendLoginWebhook(userData, role);
+        await sendLoginWebhook(userData, role, tracePath);
     } catch (error) {
         console.warn('Login webhook deferred send failed:', error?.message || error);
     }
@@ -400,7 +407,7 @@ export const handleOAuthCallback = async (code, state, onSuccess, onError, onPro
             // Announce only after Firebase sign-in succeeded — the webhook
             // proxy is auth-gated, and firing before signInWithCustomToken
             // resolves was the bug that silently dropped every login notice.
-            await sendLoginWebhookWhenReady(userData, storedOAuthData.role);
+            await sendLoginWebhookWhenReady(userData, storedOAuthData.role, result.loginTracePath || null);
 
             sessionStorage.removeItem(STORAGE_KEYS.OAUTH_STATE);
             sessionStorage.removeItem(STORAGE_KEYS.OAUTH_REQUEST_LOCK);
@@ -536,7 +543,8 @@ const exchangeAuthCodeForToken = async (code, redirectUri, retries = 2) => {
                     success: true,
                     accessToken: result.data.token.access_token,
                     userData: result.data.user,
-                    firebaseCustomToken: result.data.firebaseCustomToken
+                    firebaseCustomToken: result.data.firebaseCustomToken,
+                    loginTracePath: result.data.loginTracePath || null
                 };
             }
             throw new Error('Invalid response from auth server');
