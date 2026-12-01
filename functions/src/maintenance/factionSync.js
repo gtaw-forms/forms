@@ -164,9 +164,12 @@ export const syncFactionMembers = async (triggerSource = 'scheduled') => {
             }).catch(() => {});
         } else {
             console.log(`[Faction Sync] No changes detected (${count} members). Skipping write and cache bump.`);
-            // Still update the metadata timestamp so admins can see the last check time
+            // Still update the metadata timestamp so admins can see the last check time,
+            // plus the UCP header count / fetch time so drift is visible even on quiet runs.
             await db.ref('factions/364/metadata').update({
                 lastChecked: new Date().toISOString(),
+                factionMemberCount: payload?.memberCount ?? null,
+                rosterFetchedAt: payload?.fetchedAt ?? null
             });
         }
 

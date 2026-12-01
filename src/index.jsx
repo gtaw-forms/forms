@@ -207,10 +207,15 @@ const Root = () => {
                 return;
             }
             const dsn = client.getDsn();
-            const ingestUrl = `${dsn.protocol}://${dsn.host}/api/${dsn.projectId}/envelope/`;
+            // Probe a static asset on the ingest host, not the envelope
+            // endpoint: envelope/ only answers POST, so HEAD/GET there returns
+            // 404 and Chrome logs a red "Failed to load resource" on every
+            // load. robots.txt is 200, and an adblocker filtering the ingest
+            // host blocks it just the same — the signal we actually want.
+            const probeUrl = `${dsn.protocol}://${dsn.host}/robots.txt`;
 
             try {
-                await fetch(ingestUrl, { method: 'HEAD', mode: 'no-cors' });
+                await fetch(probeUrl, { method: 'HEAD', mode: 'no-cors' });
                 isSentryBlocked = false;
             } catch {
                 isSentryBlocked = true;
