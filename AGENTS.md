@@ -36,7 +36,7 @@
 
 ## Observability
 
-- **Sentry (errors/breadcrumbs, authoritative) + LaunchDarkly Observability (session replay/logs/traces)** — both web-app only, inited in `src/index.jsx` (`src/services/launchdarkly.js`). Details in CLAUDE.md. LD is prod-only, privacy `none` (fictional RP data), key via `VITE_LAUNCHDARKLY_CLIENT_ID` (rebuild to apply).
+- **Sentry (errors/breadcrumbs, authoritative)** — web-app only, inited in `src/index.jsx`. Details in CLAUDE.md. (LaunchDarkly Observability removed 2026-12-01.)
 
 ## Recurring gotchas
 
