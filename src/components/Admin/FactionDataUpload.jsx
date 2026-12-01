@@ -32,7 +32,6 @@ const FactionDataUpload = ({ showNotification }) => {
 
     // Remote Sync State
     const [isSyncing, setIsSyncing] = useState(false);
-    const [isUploadingAuth, setIsUploadingAuth] = useState(false);
 
     const handleRevokeMember = async (member) => {
         if (!member || !member.characterId) return;
@@ -99,36 +98,6 @@ const FactionDataUpload = ({ showNotification }) => {
             showNotification(`Error triggering sync: ${error.message}`, 'error');
         } finally {
             setIsSyncing(false);
-        }
-    };
-
-    const handleUploadAuthState = async (file) => {
-        setIsUploadingAuth(true);
-        try {
-            const reader = new FileReader();
-            reader.onload = async (e) => {
-                try {
-                    const storageState = JSON.parse(e.target.result);
-                    const updateAuth = httpsCallable(functions, 'updateAuthState');
-                    const result = await updateAuth({ storageState, path: '/factions/364/ucp_auth_state' });
-                    
-                    if (result.data.success) {
-                        showNotification('UCP Auth State updated successfully!', 'success');
-                        if (result.data.syncResult?.success) {
-                            showNotification(`Initial sync successful: ${result.data.syncResult.count} members.`, 'success');
-                            loadStoredFactionData();
-                        }
-                    }
-                } catch (err) {
-                    showNotification(`Failed to process auth file: ${err.message}`, 'error');
-                } finally {
-                    setIsUploadingAuth(false);
-                }
-            };
-            reader.readAsText(file);
-        } catch (error) {
-            showNotification(`Error reading file: ${error.message}`, 'error');
-            setIsUploadingAuth(false);
         }
     };
 
@@ -768,11 +737,7 @@ const FactionDataUpload = ({ showNotification }) => {
                                         <div className="card h-100 border-indigo border-opacity-25 bg-indigo bg-opacity-5">
                                             <div className="card-body p-4">
                                                 <h6 className="text-indigo uppercase fw-bold small mb-3">1. Identity Authentication</h6>
-                                                <p className="small text-muted mb-4">If sync fails with &quot;Session Expired&quot;, upload a fresh <code>ucp-auth-state.json</code> file.</p>
-                                                <input type="file" id="auth-file-input" accept=".json" style={{ display: 'none' }} onChange={(e) => e.target.files[0] && handleUploadAuthState(e.target.files[0])} />
-                                                <Button variant="primary" disabled={isUploadingAuth} onClick={() => document.getElementById('auth-file-input').click()} className="w-100 admin-btn">
-                                                    {isUploadingAuth ? <Spinner size="sm" /> : <><i className="fas fa-key me-2"></i>Upload Session State</>}
-                                                </Button>
+                                                <p className="small text-muted mb-0">The UCP session is held on the VPS and renews itself with the bot&apos;s enrolled passkey — there is nothing to upload here. Use the sync button if the roster looks stale.</p>
                                             </div>
                                         </div>
                                     </div>

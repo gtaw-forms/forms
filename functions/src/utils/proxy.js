@@ -60,7 +60,7 @@ export const fetchExternalUrl = onCall({
                 fetchOptions.body = body;
             }
         }
-        
+
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 20_000);
         fetchOptions.signal = controller.signal;
