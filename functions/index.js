@@ -77,6 +77,7 @@ export * from './src/webhooks/index.js';
 export const getPublicConfig = onCall({
     region: "europe-west2",
     memory: "256MiB",
+    secrets: ["PHMC_CONFIG"],
     cors: [
         'https://gtaw-forms.github.io',
         'https://phmc-tools.gta.world',

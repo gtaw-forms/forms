@@ -396,10 +396,11 @@ export const GtaWorldAuthProvider = ({ children }) => {
                         // per-session guard) and arms the guard for later
                         // automatic paths in this session.
                         await triggerFactionSync({ force: true });
-                        
-                        // Wait for sync propagation
-                        await new Promise(resolve => setTimeout(resolve, 3000));
-                        
+
+                        // No artificial wait here: triggerRefreshGtawUser
+                        // reads the roster server-side (Admin SDK), which
+                        // sees the sync's RTDB writes immediately. The old
+                        // fixed 3s sleep only held the login spinner.
                         const accessToken = getAccessToken();
                         if (accessToken) {
                             const refreshedResult = await triggerRefreshGtawUser({ accessToken });
