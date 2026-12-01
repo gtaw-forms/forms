@@ -7,6 +7,15 @@ import './SplashGate.css';
 
 const CACHE_KEY = 'phmc_maintenance_splash';
 
+// The splash status is read through the RTDB SDK, whose first listen waits for
+// a Firebase Auth token. When Auth's persisted-session read is slow (Firefox
+// served it at ~1 op/s in the 2026-12-01 profile, docs/firefox-boot-stall-2026-12-01.md)
+// that read can hang for ~10 s, and this gate held the whole app behind it:
+// SplashGate wraps the Router, so no other loading UI can take over.
+// After the deadline we fall back to the last-known cached state (or "clear"
+// when there is none) and let the live read correct us if a splash is active.
+const SPLASH_DEADLINE_MS = 1500;
+
 /**
  * AppLoadingScreen — single shared loading screen used both by SplashGate (while
  * it checks the splash status) and by the app's lazy-route Suspense fallback.
@@ -66,7 +75,18 @@ const SplashGate = ({ children }) => {
   const [dismissed, setDismissed] = useState(
     () => sessionStorage.getItem('maintenance-splash-dismissed') === '1'
   );
+  // Set when the status read misses its deadline: stop gating the app on it.
+  const [timedOut, setTimedOut] = useState(false);
   const { isPhmcMember } = useGtaWorldAuth();
+
+  useEffect(() => {
+    if (status !== 'loading') return;
+    const t = setTimeout(() => {
+      setTimedOut(true);
+      loadMark('splash-watchdog');
+    }, SPLASH_DEADLINE_MS);
+    return () => clearTimeout(t);
+  }, [status]);
 
   // Live source of truth — refreshes the cached splash state.
   useEffect(() => {
@@ -95,7 +115,7 @@ const SplashGate = ({ children }) => {
     setDismissed(true);
   };
 
-  if (status === 'loading') {
+  if (status === 'loading' && !timedOut) {
     return <AppLoadingScreen />;
   }
 

@@ -174,11 +174,11 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
     const t = setTimeout(() => {
       const latest = authStateRef.current;
       if (!latest.authLoading || authFinalized.current) return;
-      console.warn('[Auth] Restore still pending after 2.5s — showing login with sign-in disabled');
+      console.warn('[Auth] Restore still pending after 1s — showing login with sign-in disabled');
       loadMark('auth-watchdog');
       setAuthStalled(true);
       setAuthChecking(false);
-    }, 2500);
+    }, 1000);
     return () => clearTimeout(t);
   }, [authLoading]);
 
