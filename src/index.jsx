@@ -17,12 +17,16 @@ import { GtaWorldAuthProvider } from './contexts/GtaWorldAuthContext.jsx';
 import { DataProvider } from './contexts/DataContext.jsx';
 import { ModalProvider } from './contexts/ModalProvider.jsx';
 import { useNotification } from './contexts/NotificationContext';
+import { useAuth } from './contexts/AuthContext.jsx';
 import * as Sentry from "@sentry/react";
 import ErrorBoundary from './components/UI/ErrorBoundary';
+import { loadMark } from './utils/loadTiming';
 import { sendDiscordErrorWebhook, getLastInputInteraction, getCurrentFormType, initConsoleInterceptor, getUserOAuthIdentity, isIndexedDBCascadeError } from './utils/logging';
 import { checkIndexedDBAvailability, clearSiteData } from './utils/idbCache';
 
 // --- Navigation Tracking ---
+// Localhost-only: earliest JS-executed mark (bundle parsed + evaluating).
+loadMark('bundle-evaluated');
 const navigationHistory = [];
 window.navigationHistory = navigationHistory; // Expose for error reporting
 const recordNavigation = (url, type = 'push') => {
@@ -91,6 +95,9 @@ const handleChunkError = (error) => {
 
 let isSentryBlocked = false;
 const appStartTime = Date.now();
+
+// Once-per-session guard for the IndexedDB health probe (see Root's probe effect).
+const IDB_PROBE_SESSION_KEY = 'phmc-idb-probe-run';
 
 // Initialize console interceptor to redirect to Discord when Sentry is blocked
 initConsoleInterceptor(() => isSentryBlocked);
@@ -189,6 +196,7 @@ window.addEventListener('unhandledrejection', (event) => {
 
 const Root = () => {
     const { showNotification, removeNotification } = useNotification();
+    const { isLoading: authLoading } = useAuth();
 
     useEffect(() => {
         const checkSentryConnectivity = async () => {
@@ -220,56 +228,87 @@ const Root = () => {
         checkSentryConnectivity();
     }, [showNotification, removeNotification]);
 
+    // IndexedDB health probe — run once per browser session, and only after
+    // Firebase Auth has settled.
+    //
+    // It must not run at mount: the probe opens, writes and deletes a throwaway
+    // database, and in Firefox those requests queue in the origin's storage
+    // backend behind Firebase Auth's persisted-session read — the read that
+    // gates the login UI. A profiled 2026-12-01 load showed the probe competing
+    // with that read for ~10.5 s (docs/firefox-boot-stall-2026-12-01.md).
+    // Nothing awaits this probe; it only feeds the storage-full warning, and a
+    // full/unavailable store stays that way, so checking later loses nothing.
     useEffect(() => {
+        try {
+            if (sessionStorage.getItem(IDB_PROBE_SESSION_KEY)) return;
+        } catch { /* private mode: fall through and run it */ }
+
         let cancelled = false;
 
-        checkIndexedDBAvailability().then(({ available, error }) => {
-            if (cancelled || available) return;
-            // Dismissed once this session — don't nag on every reload.
-            if (sessionStorage.getItem('idbWarningDismissed')) return;
+        const runProbe = () => {
+            if (cancelled) return;
+            try { sessionStorage.setItem(IDB_PROBE_SESSION_KEY, '1'); } catch { /* ignore */ }
 
-            const id = showNotification(
-                "Your browser storage appears to be full or unavailable. Offline caches and auto-login may not work until it's fixed. Free up disk space, or clear this site's cached data.",
-                'warning',
-                0,
-                {
-                    key: 'idb-unavailable',
-                    actions: [
-                        {
-                            label: 'Clear site data',
-                            handler: async () => {
-                                try {
-                                    await clearSiteData();
-                                } catch (clearError) {
-                                    console.warn('[Storage] Failed to clear site data:', clearError);
-                                }
-                                window.location.reload();
+            checkIndexedDBAvailability().then(({ available, error }) => {
+                if (cancelled || available) return;
+                // Dismissed once this session — don't nag on every reload.
+                if (sessionStorage.getItem('idbWarningDismissed')) return;
+
+                const id = showNotification(
+                    "Your browser storage appears to be full or unavailable. Offline caches and auto-login may not work until it's fixed. Free up disk space, or clear this site's cached data.",
+                    'warning',
+                    0,
+                    {
+                        key: 'idb-unavailable',
+                        actions: [
+                            {
+                                label: 'Clear site data',
+                                handler: async () => {
+                                    try {
+                                        await clearSiteData();
+                                    } catch (clearError) {
+                                        console.warn('[Storage] Failed to clear site data:', clearError);
+                                    }
+                                    window.location.reload();
+                                },
                             },
-                        },
-                        {
-                            label: 'Dismiss',
-                            handler: () => {
-                                sessionStorage.setItem('idbWarningDismissed', '1');
-                                removeNotification(id);
+                            {
+                                label: 'Dismiss',
+                                handler: () => {
+                                    sessionStorage.setItem('idbWarningDismissed', '1');
+                                    removeNotification(id);
+                                },
                             },
-                        },
-                    ],
-                }
-            );
+                        ],
+                    }
+                );
 
-            // Single, tagged root-cause event (the cascade is filtered in beforeSend).
-            Sentry.captureMessage('[Storage] IndexedDB unavailable', {
-                level: 'warning',
-                tags: { storage: 'idb_unavailable' },
-                extra: {
-                    error: error?.message || String(error),
-                    action_offered: 'clear_site_data',
-                },
-            });
-        }).catch(() => {});
+                // Single, tagged root-cause event (the cascade is filtered in beforeSend).
+                Sentry.captureMessage('[Storage] IndexedDB unavailable', {
+                    level: 'warning',
+                    tags: { storage: 'idb_unavailable' },
+                    extra: {
+                        error: error?.message || String(error),
+                        action_offered: 'clear_site_data',
+                    },
+                });
+            }).catch(() => {});
+        };
 
-        return () => { cancelled = true; };
-    }, [showNotification, removeNotification]);
+        // While auth is still restoring, hold well clear of it. If auth never
+        // settles (storage is what's broken), the fallback still fires so the
+        // warning is not lost.
+        const delay = authLoading ? 15000 : 800;
+        const timer = setTimeout(() => {
+            if (typeof window.requestIdleCallback === 'function') {
+                window.requestIdleCallback(runProbe, { timeout: 4000 });
+            } else {
+                runProbe();
+            }
+        }, delay);
+
+        return () => { cancelled = true; clearTimeout(timer); };
+    }, [authLoading, showNotification, removeNotification]);
 
     return <App />;
 };

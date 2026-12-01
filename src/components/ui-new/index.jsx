@@ -29,6 +29,7 @@ import { hasSeenLspdGuide, markLspdGuideSeen } from '../migration-ui/lspdGuide';
 import { buildShortReportUrl } from '../report-share/shareLink';
 import { normalizeRecipients, validateRecipients } from '../../utils/recipients';
 import { CK_OPINION_MIN_MORE_THAN, ckOpinionProblem } from '../../utils/autopsyOpinion';
+import { loadMark, loadSummary } from '../../utils/loadTiming';
 import TimeDisplay from './TimeDisplay';
 import ServiceStatusTicker from './ServiceStatusTicker';
 import BusinessCardModal from '../UI/BusinessCard';
@@ -110,6 +111,18 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
   // ── Initial auth check — show loader until auth is fully resolved ──
   const [authChecking, setAuthChecking] = useState(true);
   const authFinalized = useRef(false);
+  // Set when auth is still loading past the watchdog deadline: the UI stops
+  // blocking, but we keep treating the session as "restoring" (Login stays
+  // disabled) until the restore resolves or fails.
+  const [authStalled, setAuthStalled] = useState(false);
+
+  // Localhost-only: end of the "Loading Application" window.
+  useEffect(() => {
+    if (!authChecking) {
+      loadMark('app-ready');
+      loadSummary();
+    }
+  }, [authChecking]);
 
   // Latest auth state, readable from the fallback timer when it fires — the
   // effect closure captures stale values, so a long OAuth flow would otherwise
@@ -145,6 +158,34 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
       return () => clearTimeout(t);
     }
   }, [authLoading, realIsAuthenticated, credentialsLoading, realUser, characterName, factionData]);
+
+  // ── Auth watchdog — never block the whole app behind a stalled restore ──
+  // Firebase Auth's restore reads IndexedDB. When that read is slow (Firefox
+  // served it at ~1 op/s in the 2026-12-01 profile, docs/firefox-boot-stall-2026-12-01.md),
+  // authLoading stays true for seconds and the splash never clears. After the
+  // deadline we stop blocking and render the login screen with Login disabled,
+  // so the user is not staring at a spinner — the restore still completes in
+  // the background and takes over if it succeeds.
+  //
+  // Deliberately does NOT set authFinalized: the normal effect above must still
+  // be able to finalize authenticated once auth resolves.
+  useEffect(() => {
+    if (!authLoading || authFinalized.current) return;
+    const t = setTimeout(() => {
+      const latest = authStateRef.current;
+      if (!latest.authLoading || authFinalized.current) return;
+      console.warn('[Auth] Restore still pending after 2.5s — showing login with sign-in disabled');
+      loadMark('auth-watchdog');
+      setAuthStalled(true);
+      setAuthChecking(false);
+    }, 2500);
+    return () => clearTimeout(t);
+  }, [authLoading]);
+
+  // Clear the stalled flag once the restore resolves either way.
+  useEffect(() => {
+    if (!authLoading) setAuthStalled(false);
+  }, [authLoading]);
 
   // ── Dev auth override ──
   const isAuthenticated = realIsAuthenticated;
@@ -1833,20 +1874,28 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                       </button>
                     </div>
                   )}
-                  {(authChecking || authLoading) && (
+                  {authChecking && (
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, padding: '30px 0' }}>
                       <div style={{ width: 32, height: 32, borderRadius: '50%', border: '3px solid var(--border)', borderTopColor: 'var(--teal)', animation: 'spin 0.8s linear infinite' }} />
                       <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{authLoading ? 'Signing in...' : 'Checking authentication...'}</div>
                     </div>
                   )}
-                  {!isAuthenticated && !authChecking && !authLoading && (
+                  {!isAuthenticated && !authChecking && (
                     <>
-                      <div className="patient-note" style={{ background: 'var(--amber-dim)', color: 'var(--amber)', border: '1px solid rgba(232,163,61,0.25)' }}>
-                        <span>⚠️</span>
-                        <span>Not signed in — some forms may be hidden.</span>
-                      </div>
+                      {(authLoading || authStalled) ? (
+                        <div className="patient-note" style={{ background: 'var(--amber-dim)', color: 'var(--amber)', border: '1px solid rgba(232,163,61,0.25)' }}>
+                          <span>⏳</span>
+                          <span>Restoring your session — sign-in is disabled until it finishes.</span>
+                        </div>
+                      ) : (
+                        <div className="patient-note" style={{ background: 'var(--amber-dim)', color: 'var(--amber)', border: '1px solid rgba(232,163,61,0.25)' }}>
+                          <span>⚠️</span>
+                          <span>Not signed in — some forms may be hidden.</span>
+                        </div>
+                      )}
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12 }}>
                         <button className="btn btn-primary" style={{ justifyContent: 'center', width: '100%' }}
+                          disabled={authLoading || authStalled}
                           onClick={() => setShowLoginDialog(true)}>
                           <i className="fas fa-sign-in-alt me-1" /> Login
                         </button>

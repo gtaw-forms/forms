@@ -2,6 +2,7 @@ import React, { createContext, useState, useContext, useEffect, useMemo } from '
 import { auth } from '../firebase';
 import { getIdTokenResult } from 'firebase/auth';
 import * as Sentry from '@sentry/react';
+import { loadMark } from '../utils/loadTiming';
 
 const AuthContext = createContext(null);
 
@@ -35,6 +36,9 @@ export const AuthProvider = ({ children }) => {
                 setClaims({});
             }
             setIsLoading(false);
+            // Localhost-only harness mark: the end of Firebase Auth's
+            // persisted-session restore (the read that gates the whole UI).
+            loadMark('auth-resolved');
         });
         return unsubscribe;
     }, []);
