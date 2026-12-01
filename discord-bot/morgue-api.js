@@ -3,6 +3,7 @@ readdirSync, rmSync, statSync, appendFileSync, createWriteStream } from 'fs';
 import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { randomUUID, createHash } from 'crypto';
+import { getFactionRoster } from './services/ucpRoster.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -2276,6 +2277,23 @@ app.get('/api/roster/:faction', validateApiKey, rateLimiter, (req, res) => {
         return res.status(503).json({ error: 'Roster not yet synced. Try again after the next sync cycle.' });
     }
     res.json(data);
+});
+
+/**
+ * GET /api/ucp/faction-roster
+ * The PHMC faction roster as the new UCP serves it, fetched on the VPS (which
+ * holds the UCP session + passkey). The factionSync Cloud Function consumes
+ * this instead of calling ucp.gta.world with cookies from RTDB.
+ * ?force=1 bypasses the 10-minute cache.
+ */
+app.get('/api/ucp/faction-roster', validateApiKey, rateLimiter, async (req, res) => {
+    try {
+        const data = await getFactionRoster({ force: req.query.force === '1' });
+        res.json(data);
+    } catch (err) {
+        console.error('[MORGUE-API] UCP roster fetch failed:', err.message);
+        res.status(502).json({ ok: false, error: err.message });
+    }
 });
 
 // ----------------------------------------------------------------------------
