@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { ref, onValue } from 'firebase/database';
 import { database } from '../../firebase';
 import useGtaWorldAuth from '../../hooks/useGtaWorldAuth';
+import { loadMark } from '../../utils/loadTiming';
 import './SplashGate.css';
 
 const CACHE_KEY = 'phmc_maintenance_splash';
@@ -12,12 +13,21 @@ const CACHE_KEY = 'phmc_maintenance_splash';
  * Both phases show the exact same screen, so a normal load is one continuous
  * "Loading Application, one moment" instead of two different loaders in a row.
  */
-export const AppLoadingScreen = () => (
+let loadingShownMarked = false;
+export const AppLoadingScreen = () => {
+  useEffect(() => {
+    if (!loadingShownMarked) {
+      loadingShownMarked = true;
+      loadMark('loading-shown');
+    }
+  }, []);
+  return (
   <div className="splash-loading" aria-label="Loading application">
     <div className="splash-loading-spinner"><i className="fas fa-circle-notch fa-spin" /></div>
     <div className="splash-loading-text">Loading Application, one moment</div>
   </div>
-);
+  );
+};
 
 const readCache = () => {
   try {
@@ -66,6 +76,7 @@ const SplashGate = ({ children }) => {
       setSplash(next);
       writeCache(next);
       setStatus(next && next.active ? 'active' : 'clear');
+      loadMark('splash-clear');
     });
     return () => unsub();
   }, []);

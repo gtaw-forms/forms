@@ -331,32 +331,23 @@ root.render(
       </ErrorBoundary>
 );
 
+// Service worker removed (2026-12-01): tile cache + kill-switch fetch are
+// gone (kill-switch lives in-page in App.jsx). Unregister any previously
+// installed worker and purge its caches. Runs unconditionally at startup —
+// no login needed — so returning users shed the old worker on next visit.
+// The matching self-unregistering stub in public/sw.js covers workers whose
+// update check fires before this page code runs.
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    const swUrl = `${import.meta.env.BASE_URL}sw.js`;
-    navigator.serviceWorker.register(swUrl).then((registration) => {
-      const sendConfig = (worker) => {
-        if (worker) {
-          worker.postMessage({
-            type: 'SET_FIREBASE_CONFIG',
-            databaseURL: import.meta.env.VITE_FIREBASE_DATABASE_URL
-          });
-        }
-      };
-      const worker = registration.active || registration.installing;
-      if (worker) {
-        sendConfig(worker);
-      }
-      registration.addEventListener('updatefound', () => {
-        const newWorker = registration.installing;
-        if (newWorker) {
-          newWorker.addEventListener('statechange', () => {
-            if (newWorker.state === 'activated') {
-              sendConfig(newWorker);
-            }
-          });
-        }
-      });
+  navigator.serviceWorker.getRegistrations().then((registrations) => {
+    registrations.forEach((registration) => {
+      registration.unregister().catch(() => {});
+    });
+  }).catch(() => {});
+  if ('caches' in window) {
+    caches.keys().then((keys) => {
+      keys
+        .filter((key) => key.startsWith('phmc-'))
+        .forEach((key) => caches.delete(key).catch(() => {}));
     }).catch(() => {});
-  });
+  }
 }
