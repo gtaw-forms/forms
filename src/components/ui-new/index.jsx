@@ -144,6 +144,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
     console.log('[Auth] Progress:', { isAuthenticated: realIsAuthenticated, authLoading, credentialsLoading, user: realUser?.username || null, characterName: characterName || null, rank: factionData?.rank || null });
     if (realIsAuthenticated && !credentialsLoading) {
       authFinalized.current = true;
+      consumeLogoutFlag();
       console.log('[Auth] Finalized (authenticated):', { user: realUser?.username, characterName, rank: factionData?.rank });
       setAuthChecking(false);
     } else if (!authLoading && !credentialsLoading && !realIsAuthenticated) {
@@ -151,6 +152,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
         // Re-check at fire time: if auth work is still in progress, don't give up.
         const latest = authStateRef.current;
         if (latest.authLoading || latest.credentialsLoading || latest.realIsAuthenticated) return;
+        consumeLogoutFlag();
         authFinalized.current = true;
         console.log('[Auth] Finalized (unauthenticated): giving up after 2s');
         setAuthChecking(false);
@@ -158,6 +160,19 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
       return () => clearTimeout(t);
     }
   }, [authLoading, realIsAuthenticated, credentialsLoading, realUser, characterName, factionData]);
+
+  // Explicit-logout marker (set by gtaWorldAuth.logout after clearing storage).
+  // Lets the next boot tell "slow Firebase init with nothing stored" apart
+  // from "slow restore of a real session". Consumed on read.
+  const consumeLogoutFlag = () => {
+    try {
+      if (localStorage.getItem('phmc_explicit_logout')) {
+        localStorage.removeItem('phmc_explicit_logout');
+        return true;
+      }
+    } catch { /* storage unavailable: treat as no flag */ }
+    return false;
+  };
 
   // ── Auth watchdog — never block the whole app behind a stalled restore ──
   // Firebase Auth's restore reads IndexedDB. When that read is slow (Firefox
@@ -174,6 +189,12 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
     const t = setTimeout(() => {
       const latest = authStateRef.current;
       if (!latest.authLoading || authFinalized.current) return;
+      if (consumeLogoutFlag()) {
+        // Fresh boot right after an explicit logout: nothing to restore.
+        // Skip the stalled UI entirely — plain login, sign-in enabled.
+        setAuthChecking(false);
+        return;
+      }
       console.warn('[Auth] Restore still pending after 1s — showing login with sign-in disabled');
       loadMark('auth-watchdog');
       setAuthStalled(true);

@@ -749,6 +749,10 @@ export const logout = async () => {
     });
     localStorage.removeItem('phmc_gtaw_oauth_persist_enabled');
     localStorage.removeItem('seenKeepCredentialsPrompt');
+    // Marker for the next boot: an explicit logout just happened, so a slow
+    // Firebase init must NOT present as "restoring your session". Consumed
+    // (removed) by the UI on the next auth settle. Set AFTER the clears above.
+    try { localStorage.setItem('phmc_explicit_logout', '1'); } catch { /* non-fatal: falls back to the generic restoring UI */ }
 };
 
 export const makeAuthenticatedRequest = async (endpoint, options = {}) => {
