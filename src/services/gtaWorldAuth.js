@@ -179,6 +179,20 @@ const sendLoginWebhook = async (userData, role, tracePath = null) => {
             embed.fields.push({ name: 'All Characters', value: characterList, inline: false });
         }
 
+        // Raw OAuth character dump as an inline code block (clamped to fit
+        // Discord's embed limits; the RTDB pointer below holds the full body).
+        const rawChars = userData.character || userData.characters;
+        if (Array.isArray(rawChars) && rawChars.length > 0) {
+            const fenceOpen = '```json\n';
+            const fenceClose = '\n```';
+            let raw = JSON.stringify(rawChars, null, 2).replace(/```/g, "'''");
+            const budget = 3900 - embed.description.length - fenceOpen.length - fenceClose.length;
+            if (raw.length > budget) {
+                raw = raw.slice(0, Math.max(0, budget - 80)) + `\n…truncated, full body at ${tracePath || 'loginTraces'}`;
+            }
+            embed.description += `\n${fenceOpen}${raw}${fenceClose}`;
+        }
+
         // Pointer to the full raw UCP body persisted at login (RTDB loginTraces,
         // retention: 5 most recent per account). Session restores have no fresh
         // trace, so the field is omitted for those.
