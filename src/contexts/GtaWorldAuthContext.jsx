@@ -199,8 +199,8 @@ export const GtaWorldAuthProvider = ({ children }) => {
         }
     }, []);
 
-    const handleLogout = useCallback((reason = null) => {
-        logout();
+    const handleLogout = useCallback(async (reason = null) => {
+        await logout();
         // New login after this must sync fresh — drop the session debounce flag.
         clearFactionSyncSessionFlag();
         setUser(null);

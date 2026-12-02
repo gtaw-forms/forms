@@ -1828,7 +1828,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                           </div>
                         )}
                         <button className="btn btn-ghost" style={{ flex: canSwapCharacters ? 1 : undefined, width: canSwapCharacters ? undefined : '100%', justifyContent: 'center', fontSize: 12 }}
-                          onClick={() => { logout(); window.location.reload(); }}>
+                          onClick={() => { logout().finally(() => window.location.reload()); }}>
                           <i className="fas fa-sign-out-alt me-1" /> Sign Out
                         </button>
                       </div>

@@ -43,8 +43,15 @@ export const AuthProvider = ({ children }) => {
         return unsubscribe;
     }, []);
 
-    const logout = () => {
-        auth.signOut();
+    // Async like the GTAW logout: callers that reload right after logout
+    // must not race Firebase's async IndexedDB write.
+    const logout = async () => {
+        try {
+            await Promise.race([
+                auth.signOut().catch(() => {}),
+                new Promise((resolve) => setTimeout(resolve, 2500)),
+            ]);
+        } catch { /* local clear below still runs */ }
         setUser(null);
         setClaims({});
     };

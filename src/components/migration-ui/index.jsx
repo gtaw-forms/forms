@@ -166,8 +166,7 @@ export default function MigrationUI() {
 
   const handleSignOut = useCallback(() => {
     setUserMenuOpen(false);
-    logout();
-    window.location.reload();
+    logout().finally(() => window.location.reload());
   }, [logout]);
 
   // Loading toasts: feed/tab navigation that hits Firebase/VPS announces

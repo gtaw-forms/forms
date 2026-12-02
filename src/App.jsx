@@ -29,7 +29,7 @@ function SessionExpiredBanner() {
         }}>
             <i className="fas fa-exclamation-triangle" style={{ fontSize: 20 }}></i>
             Your session has expired — please reload the page to re-authenticate
-            <button onClick={() => { dismissSessionExpiry(); logout(); window.location.reload(); }}
+            <button onClick={() => { dismissSessionExpiry(); logout().finally(() => window.location.reload()); }}
                 style={{ background: '#fff', color: '#dc3545', border: 'none',
                     borderRadius: 6, padding: '8px 20px', fontWeight: 700, cursor: 'pointer', fontSize: '14px' }}>
                 Reload Now

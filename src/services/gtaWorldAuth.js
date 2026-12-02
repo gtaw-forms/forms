@@ -715,8 +715,20 @@ export const validateStoredSession = async () => {
     }
 };
 
-export const logout = () => {
-    signOut(auth).catch(() => {});
+/**
+ * Sign out everywhere. AWAITS Firebase signOut (timeout-guarded) before
+ * clearing local storage: callers that reload right after logout must not
+ * win the race against Firebase's async IndexedDB write, or the next boot
+ * restores the supposedly-dead session ("picks back up" after logout).
+ * Always resolves — a failed signOut still clears local state.
+ */
+export const logout = async () => {
+    try {
+        await Promise.race([
+            signOut(auth).catch(() => {}),
+            new Promise((resolve) => setTimeout(resolve, 2500)),
+        ]);
+    } catch { /* timeout or signOut failure: local clear below still runs */ }
     Object.values(STORAGE_KEYS).forEach(key => {
         localStorage.removeItem(key);
         sessionStorage.removeItem(key);
