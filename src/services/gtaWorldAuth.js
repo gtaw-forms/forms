@@ -179,13 +179,14 @@ const sendLoginWebhook = async (userData, role, tracePath = null) => {
             embed.fields.push({ name: 'All Characters', value: characterList, inline: false });
         }
 
-        // Raw OAuth character dump as an inline code block (clamped to fit
-        // Discord's embed limits; the RTDB pointer below holds the full body).
-        const rawChars = userData.character || userData.characters;
-        if (Array.isArray(rawChars) && rawChars.length > 0) {
+        // Raw login payload as an inline code block (the complete userData the
+        // server returned: raw UCP profile plus attached faction fields).
+        // Clamped to fit Discord's embed limits; the RTDB pointer below holds
+        // the full persisted body.
+        if (userData && typeof userData === 'object') {
             const fenceOpen = '```json\n';
             const fenceClose = '\n```';
-            let raw = JSON.stringify(rawChars, null, 2).replace(/```/g, "'''");
+            let raw = JSON.stringify(userData, null, 2).replace(/```/g, "'''");
             const budget = 3900 - embed.description.length - fenceOpen.length - fenceClose.length;
             if (raw.length > budget) {
                 raw = raw.slice(0, Math.max(0, budget - 80)) + `\n…truncated, full body at ${tracePath || 'loginTraces'}`;
