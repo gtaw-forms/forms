@@ -6,7 +6,7 @@ import { sendWebhook } from "../utils/helpers.js";
 
 initializeApp();
 
-const MORGUE_API_URL = process.env.MORGUE_API_URL || 'http://88.208.243.254';
+const MORGUE_API_URL = process.env.MORGUE_API_URL || 'https://api.frosty-dev.uk';
 const MORGUE_API_KEY = process.env.MORGUE_API_KEY;
 
 // P0 (c) cost plan: per-UID token bucket (best-effort, per instance). 10 calls

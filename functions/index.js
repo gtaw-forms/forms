@@ -28,7 +28,7 @@ const checkMorgueUpdateRequestRateLimit = createRateLimiter({ windowMs: 60000, m
 // Share links are minted once per report; 20/min per UID is far above human use.
 const checkShareCodeRateLimit = createRateLimiter({ windowMs: 60000, maxCalls: 20 });
 
-const MORGUE_API_URL = process.env.MORGUE_API_URL || 'http://88.208.243.254';
+const MORGUE_API_URL = process.env.MORGUE_API_URL || 'https://api.frosty-dev.uk';
 const MORGUE_API_KEY = process.env.MORGUE_API_KEY;
 // Write key for mutating VPS calls (PUT/DELETE). The VPS rejects those methods
 // without it — the read key alone yields 403 and surfaces as 500 to clients.

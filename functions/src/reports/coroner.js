@@ -2,7 +2,7 @@ import { db } from '../utils/firebase.js';
 import { sendWebhook } from '../utils/helpers.js';
 import { processUntrackedLocation } from '../utils/locationReporting.js';
 
-const MORGUE_API_URL = (process.env.MORGUE_API_URL || 'http://88.208.243.254').replace(/\/$/, '');
+const MORGUE_API_URL = (process.env.MORGUE_API_URL || 'https://api.frosty-dev.uk').replace(/\/$/, '');
 const MORGUE_API_KEY = process.env.MORGUE_API_KEY;
 
 async function getReferenceDataset(name) {
@@ -398,8 +398,8 @@ export const runWeeklyCoronerSummary = async () => {
             timestamp: new Date().toISOString()
         };
 
-        await sendWebhook({ embeds: [embed] });
-        console.log('[Weekly Summary] Webhook sent successfully.');
+        const weeklySent = await sendWebhook({ embeds: [embed] });
+        console.log(`[Weekly Summary] Webhook ${weeklySent ? 'sent successfully.' : 'NOT sent (see FATAL log above).'}`);
 
     } catch (error) {
         console.error('[Weekly Summary] Error:', error);
@@ -481,8 +481,8 @@ export const runYearlyCoronerSummary = async () => {
             timestamp: new Date().toISOString()
         };
 
-        await sendWebhook({ embeds: [embed] });
-        console.log('[Yearly Summary] Webhook sent successfully.');
+        const yearlySent = await sendWebhook({ embeds: [embed] });
+        console.log(`[Yearly Summary] Webhook ${yearlySent ? 'sent successfully.' : 'NOT sent (see FATAL log above).'}`);
 
     } catch (error) {
         console.error('[Yearly Summary] Error:', error);
@@ -569,8 +569,8 @@ export const runMonthlyCoronerSummary = async () => {
             timestamp: new Date().toISOString()
         };
 
-        await sendWebhook({ embeds: [embed] });
-        console.log('[Monthly Summary] Webhook sent successfully.');
+        const monthlySent = await sendWebhook({ embeds: [embed] });
+        console.log(`[Monthly Summary] Webhook ${monthlySent ? 'sent successfully.' : 'NOT sent (see FATAL log above).'}`);
 
     } catch (error) {
         console.error('[Monthly Summary] Error:', error);

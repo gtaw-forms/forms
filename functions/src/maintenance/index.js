@@ -11,7 +11,7 @@ import { runWeeklyCoronerSummary, runMonthlyCoronerSummary, runYearlyCoronerSumm
 // Direct Admin-SDK-free HTTPS calls to morgue-api with server-side keys
 // (same MORGUE_API_URL / MORGUE_API_KEY / MORGUE_WRITE_API_KEY env as
 // functions/index.js callSavedReportsApi). Keys are never logged.
-const VPS_BASE_URL = (process.env.MORGUE_API_URL || 'http://88.208.243.254').replace(/\/$/, '');
+const VPS_BASE_URL = (process.env.MORGUE_API_URL || 'https://api.frosty-dev.uk').replace(/\/$/, '');
 const VPS_READ_KEY = process.env.MORGUE_API_KEY || null;
 const VPS_WRITE_KEY = process.env.MORGUE_WRITE_API_KEY || null;
 

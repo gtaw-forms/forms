@@ -26,7 +26,7 @@ export const syncFactionMembers = async (triggerSource = 'scheduled') => {
         }
 
         // 1. Fetch the roster from the VPS (it owns the UCP session + passkey)
-        const apiBase = (process.env.MORGUE_API_URL || 'http://88.208.243.254').replace(/\/+$/, '');
+        const apiBase = (process.env.MORGUE_API_URL || 'https://api.frosty-dev.uk').replace(/\/+$/, '');
         const apiKey = process.env.MORGUE_API_KEY;
         if (!apiKey) {
             throw new Error("MORGUE_API_KEY is not configured for the functions runtime.");
