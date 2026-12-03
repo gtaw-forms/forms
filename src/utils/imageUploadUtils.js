@@ -36,6 +36,16 @@ const readFileAsBase64 = (file) => new Promise((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 
+// Proxy/nginx rejections (413 with no CORS headers), drops and offline all
+// surface as an opaque TypeError ("NetworkError ...", "Failed to fetch").
+// Translate to an actionable message instead of leaking the raw browser text.
+const toActionableUploadError = (error) => {
+  if (error instanceof TypeError && /networkerror|failed to fetch|load failed|network request failed/i.test(String(error?.message || ''))) {
+    return new Error('Image upload failed: the server could not be reached or rejected the upload. Check your connection, or try a smaller image (under ~5 MB).');
+  }
+  return error;
+};
+
 const callImageUploadApi = async (image) => {
   // Single choke point: covers File and data-URL paths alike.
   assertUploadableSize(image);
@@ -58,7 +68,9 @@ const callImageUploadApi = async (image) => {
     // Non-JSON body (proxy error page) — fall through to the status error.
   }
   if (!response.ok || !data) {
-    const detail = data?.error || `the image host returned HTTP ${response.status}`;
+    const detail = data?.error
+      || (response.status === 413 ? 'the image exceeds the server upload limit — use an image under ~5 MB'
+        : `the image host returned HTTP ${response.status}`);
     console.error('[Upload] Image API upload failed:', response.status, detail);
     throw new Error(`Image upload failed: ${detail}`);
   }
@@ -89,7 +101,7 @@ export const uploadImageToImgLink = async (file) => {
   } catch (error) {
     console.error('[Upload] ImgLink upload failed:', error);
     Sentry.captureException(error, { extra: { context: 'imageUploadUtils imglink file' } });
-    throw error;
+    throw toActionableUploadError(error);
   }
 };
 
@@ -105,7 +117,7 @@ export const uploadDataUrlToImgLink = async (dataUrl) => {
   } catch (error) {
     console.error('[Upload] ImgLink upload failed:', error);
     Sentry.captureException(error, { extra: { context: 'imageUploadUtils imglink dataUrl' } });
-    throw error;
+    throw toActionableUploadError(error);
   }
 };
 

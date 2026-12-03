@@ -115,4 +115,27 @@ describe('imageUploadUtils (morgue-api)', () => {
         await expect(uploadDataUrlToImgLink('not-a-data-url')).rejects.toThrow(/valid data URL/i);
         expect(globalThis.fetch).not.toHaveBeenCalled();
     });
+
+    it('translates an opaque NetworkError into an actionable message', async () => {
+        globalThis.fetch.mockRejectedValue(
+            new TypeError('NetworkError when attempting to fetch resource.')
+        );
+        await expect(uploadImageToImgLink(makeFile()))
+            .rejects.toThrow(/smaller image|under ~5 MB/i);
+    });
+
+    it('translates Failed to fetch into an actionable message', async () => {
+        globalThis.fetch.mockRejectedValue(new TypeError('Failed to fetch'));
+        await expect(uploadDataUrlToImgLink(`data:image/png;base64,${Buffer.from('x').toString('base64')}`))
+            .rejects.toThrow(/check your connection/i);
+    });
+
+    it('names the size limit on an HTTP 413 without a JSON body', async () => {
+        globalThis.fetch.mockResolvedValue({
+            ok: false,
+            status: 413,
+            json: async () => { throw new Error('no json'); },
+        });
+        await expect(uploadImageToImgLink(makeFile())).rejects.toThrow(/under ~5 MB/i);
+    });
 });

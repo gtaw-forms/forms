@@ -2357,7 +2357,19 @@ app.post('/api/image/upload', async (req, res) => {
         console.log(`[MORGUE-API] image upload ok caller=${caller} bytes=${buffer.length} id=${result.id || '-'}`);
         res.json(result);
     } catch (err) {
+        // Upstream ImgLink failures never reach the console/file logs' Discord
+        // mirror (the image route skips the batched activity logger), and the
+        // client only reports to Sentry — so a dead ImgLink key/quota was
+        // invisible in Discord. Notify apilogs directly (low volume).
         console.error('[MORGUE-API] image upload failed:', err.message);
+        sendToChannel(NOTIFY_CHANNELS.apilogs, {
+            content: [
+                `**[MORGUE-API] image upload failed**`,
+                `**Caller:** \`${String(caller).slice(0, 120)}\``,
+                `**Error:** \`${String(err.message).slice(0, 300)}\``,
+                `**Time:** ${new Date().toISOString()}`,
+            ].join('\n').slice(0, 1990),
+        }).catch(() => {});
         res.status(502).json({ success: false, error: err.message });
     }
 });
