@@ -63,7 +63,8 @@ export const useImageUpload = (showNotification, setFormData) => {
             }
 
         } catch (error) {
-            console.error('Upload failed:', error);
+            // Already reported once at the util layer (Sentry + Discord for
+            // system errors) — keep the Sentry context tag, toast the user.
             Sentry.captureException(error, { extra: { context: 'handleImageUpload' } });
             showNotification('Upload failed!', 'exclamation-circle');
         } finally {

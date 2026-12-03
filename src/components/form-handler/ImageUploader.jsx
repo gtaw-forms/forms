@@ -119,7 +119,9 @@ const ImageUploader = ({ images: imagesProp, onImagesChange, notes, onNotesChang
         const result = await uploadImageToImgLink(file);
         uploaded.push(result.url);
       } catch (err) {
-        console.error(`[ImageUploader] Image upload failed:`, err);
+        // Already reported once at the util layer (Sentry + Discord for
+        // system errors) — keep the Sentry tag, toast the user. No
+        // console.error: the interceptor would forward it a second time.
         showNotification(err.message || 'Image upload failed.', 'error');
         Sentry.captureException(err);
       }

@@ -224,12 +224,85 @@ export const recordInputInteraction = (inputType, fieldName) => {
 export const getLastInputInteraction = () => lastInputInteraction;
 
 // ---------------------------------------------------------------------------
+// Handled Error Reporting — system errors vs user errors
+// ---------------------------------------------------------------------------
+// window 'error'/'unhandledrejection' only fire for UNCAUGHT failures. A
+// handled failure (try/catch + user toast) is invisible to Discord unless
+// the catch block reports it — that is how the 2026-12-03 nginx-413 upload
+// outage produced Sentry events but no Discord log. reportHandledError is
+// the choke point for handled failures: Sentry always, Discord only when
+// the failure is a SYSTEM error (network, 5xx, upstream). USER errors
+// (validation, size, format, 4xx, auth) stay Sentry-only so user mistakes
+// can't spam the channel. Uncaught errors keep forwarding unconditionally —
+// an error that escapes every catch is a code bug by definition.
+
+const USER_ERROR_PATTERNS = [
+    /http\s*4\d\d\b/i, // 400/401/403/404/413/429 — request/auth problems
+    /too large|too big|under ~5 ?mb|exceeds .*limit/i,
+    /valid data url/i,
+    /must be signed in|not signed in|authentication required/i,
+    /unsupported/i,
+];
+
+const SYSTEM_ERROR_PATTERNS = [
+    // \bload failed\b — bare "load failed" without \b also matches "upLOAD
+    // FAILED", which every handled upload error contains (2026-12-03).
+    /networkerror|failed to fetch|\bload failed\b|network request failed/i,
+    /http\s*5\d\d\b/i,
+    /imglink|upstream|hourly .*limit|storage limit/i,
+];
+
+export const isSystemError = (error) => {
+    const msg = String(error?.message ?? error ?? '');
+    if (SYSTEM_ERROR_PATTERNS.some((re) => re.test(msg))) {
+        // A specific user-error detail wins over a broad system marker, e.g.
+        // "ImgLink upload failed: Unsupported image format...".
+        if (/unsupported/i.test(msg)) return false;
+        return true;
+    }
+    if (USER_ERROR_PATTERNS.some((re) => re.test(msg))) return false;
+    // Unknown handled failure: fail visible (rate-limit + dedup backstop it).
+    return true;
+};
+
+export const reportHandledError = (error, { context = 'Handled Error' } = {}) => {
+    Sentry.captureException(error, { extra: { context, handled: true } });
+    if (!isSystemError(error)) return;
+    sendDiscordErrorWebhook({
+        message: error?.message || String(error),
+        context,
+        currentFormType: getCurrentFormType(),
+        url: typeof window !== 'undefined' ? window.location.href : '',
+        navigationHistory: (typeof window !== 'undefined' && window.navigationHistory) || [],
+    }, false);
+};
+
+// ---------------------------------------------------------------------------
 // Global Error Handling — Console Interceptor
 // ---------------------------------------------------------------------------
 
 let isConsoleIntercepted = false;
 const originalConsoleError = console.error;
 const originalConsoleWarn = console.warn;
+
+// JSON.stringify(new Error('x')) === '{}' — serializing the raw args would
+// deliver a useless "{}" to Discord whenever an Error object is logged.
+// Errors keep name + message (+ stack for .error); everything else keeps
+// the old JSON.stringify behavior.
+const serializeConsoleArg = (arg) => {
+    if (arg instanceof Error) {
+        const stack = typeof arg.stack === 'string' ? `\n${arg.stack}` : '';
+        return `${arg.name}: ${arg.message}${stack}`;
+    }
+    if (typeof arg === 'object') {
+        try {
+            return JSON.stringify(arg, null, 2);
+        } catch {
+            return String(arg);
+        }
+    }
+    return String(arg);
+};
 
 export const initConsoleInterceptor = (isSentryBlockedProvider) => {
     if (isConsoleIntercepted) return;
@@ -246,11 +319,9 @@ export const initConsoleInterceptor = (isSentryBlockedProvider) => {
             ? isSentryBlockedProvider()
             : isSentryBlockedProvider;
 
-        const message = args.map(arg =>
-            typeof arg === 'object' ? JSON.stringify(arg, null, 2) : String(arg)
-        ).join(' ');
+        const message = args.map(serializeConsoleArg).join(' ');
 
-        if (isSentryBlocked || message.includes('PHMC') || message.includes('CRITICAL')) {
+        if (isSentryBlocked || message.includes('PHMC') || message.includes('CRITICAL') || isSystemError(message)) {
             if (message.includes('[Discord Error Webhook]')) return;
 
             const errorDetails = {
@@ -276,11 +347,9 @@ export const initConsoleInterceptor = (isSentryBlockedProvider) => {
             ? isSentryBlockedProvider()
             : isSentryBlockedProvider;
 
-        const message = args.map(arg =>
-            typeof arg === 'object' ? JSON.stringify(arg, null, 2) : String(arg)
-        ).join(' ');
+        const message = args.map(serializeConsoleArg).join(' ');
 
-        if (isSentryBlocked && (message.includes('PHMC') || message.includes('CRITICAL') || message.includes('Security'))) {
+        if (isSentryBlocked && (message.includes('PHMC') || message.includes('CRITICAL') || message.includes('Security') || isSystemError(message))) {
             if (message.includes('[Discord Error Webhook]')) return;
 
             const errorDetails = {

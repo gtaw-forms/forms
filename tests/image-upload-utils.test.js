@@ -13,6 +13,9 @@ vi.mock('../src/firebase', () => ({
     },
 }));
 vi.mock('@sentry/react', () => ({ captureException: vi.fn() }));
+// logging.js pulls the firebaseFunctions chain (callables); the upload utils
+// only need reportHandledError, which the handled-errors suite covers live.
+vi.mock('../src/utils/logging', () => ({ reportHandledError: vi.fn() }));
 
 const { uploadImageToImgLink, uploadDataUrlToImgLink } = await import('../src/utils/imageUploadUtils');
 

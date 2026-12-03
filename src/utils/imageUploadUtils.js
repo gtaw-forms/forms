@@ -1,5 +1,5 @@
-import * as Sentry from "@sentry/react";
 import { auth } from '../firebase';
+import { reportHandledError } from './logging';
 
 /**
  * Image uploads go to the morgue-api on the VPS over TLS, which files
@@ -99,8 +99,10 @@ export const uploadImageToImgLink = async (file) => {
     const data = await callImageUploadApi(base64Image);
     return toUploadResult(data);
   } catch (error) {
-    console.error('[Upload] ImgLink upload failed:', error);
-    Sentry.captureException(error, { extra: { context: 'imageUploadUtils imglink file' } });
+    // Single structured report (Sentry always, Discord for system errors).
+    // No console.error here: the interceptor would forward the same failure
+    // a second time. Callers surface the message to the user via toast.
+    reportHandledError(error, { context: 'imageUploadUtils imglink file' });
     throw toActionableUploadError(error);
   }
 };
@@ -115,8 +117,7 @@ export const uploadDataUrlToImgLink = async (dataUrl) => {
     const data = await callImageUploadApi(base64Image);
     return toUploadResult(data);
   } catch (error) {
-    console.error('[Upload] ImgLink upload failed:', error);
-    Sentry.captureException(error, { extra: { context: 'imageUploadUtils imglink dataUrl' } });
+    reportHandledError(error, { context: 'imageUploadUtils imglink dataUrl' });
     throw toActionableUploadError(error);
   }
 };
