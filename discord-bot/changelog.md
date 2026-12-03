@@ -1,6 +1,6 @@
 # PHMC Discord Bot — Changelog
 
-## UNDEPLOYED — Image-upload upstream failures now notify Discord (2026-12-03)
+## DEPLOYED 2026-12-03 — Image-upload upstream failures now notify Discord
 
 ### Fixed
 - **`POST /api/image/upload` upstream (ImgLink) failures were invisible in Discord**: the route skips the batched activity logger and the client only reports handled upload errors to Sentry, so a dead ImgLink key/quota would never surface in-channel. The `502` catch now posts a one-liner (`image upload failed`, caller + error) to the `apilogs` channel. Auth rejections (401) stay silent — scanners probe this route.
