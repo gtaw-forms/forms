@@ -1,11 +1,15 @@
 /**
- * factionRosterSync.js — Daily LSPD/LSSD/SADCR/DAO member roster sync.
+ * factionRosterSync.js — LSSD/SADCR/DAO member roster sync.
  *
- * Scrapes LSPD (g=44), LSSD (g=66), SADCR (g=11) and DAO/LSDA (g=24) phpBB
- * group member lists and saves them to local JSON files on the VPS. The files
- * are consumed by morgue-api.js for the /api/roster/check endpoint. DAO lives
- * on its own domain (lsda.gta.world) with its own FORUM_DAO_* credentials —
- * unlike the SADCR autopsy subforum, which rides the LSSD domain.
+ * Scrapes LSSD (g=66), SADCR (g=11) and DAO/LSDA (g=24) phpBB group member
+ * lists and saves them to local JSON files on the VPS. The files are consumed
+ * by morgue-api.js for the /api/roster/check endpoint (and by nameWatch).
+ * DAO lives on its own domain (lsda.gta.world) with its own FORUM_DAO_*
+ * credentials — unlike the SADCR autopsy subforum, which rides the LSSD domain.
+ *
+ * LSPD (g=44) is RETIRED from the scrape (2026-12-03) — the UCP roster is the
+ * source of truth there. Its FACTION_CONFIG entry is kept with `sync: false`
+ * so getFactionRoster('lspd') still serves the last-good file.
  *
  * Runs roughly every 12 hours (with random offset). Notifies bot-spam on completion.
  * Fires on bot startup if the last sync was >12h ago.
@@ -38,6 +42,10 @@ const FACTION_CONFIG = {
         label: 'LSPD',
         usernameEnv: 'FORUM_LSPD_USERNAME',
         passwordEnv: 'FORUM_LSPD_PASSWORD',
+        // Retired 2026-12-03: no longer scraped (UCP roster is the source of
+        // truth). Kept so getFactionRoster('lspd') still serves the last-good
+        // file to the API, dashboards and nameWatch.
+        sync: false,
     },
     lssd: {
         groupId: LSSD_GROUP_ID,
@@ -167,15 +175,16 @@ async function scrapeFaction(config) {
 export async function syncFactionRosters() {
     console.log('[ROSTER-SYNC] Starting faction roster sync...');
 
+    const syncKeys = Object.keys(FACTION_CONFIG).filter((key) => FACTION_CONFIG[key].sync !== false);
     const results = {};
-    for (const key of Object.keys(FACTION_CONFIG)) {
+    for (const key of syncKeys) {
         const config = FACTION_CONFIG[key];
         results[key] = await scrapeFaction(config);
     }
 
     saveLastSyncTime();
 
-    const counts = Object.keys(FACTION_CONFIG)
+    const counts = syncKeys
         .map((key) => `${key.toUpperCase()}: ${results[key]?.length ?? 0}`)
         .join(', ');
     console.log(`[ROSTER-SYNC] Sync complete — ${counts}`);
