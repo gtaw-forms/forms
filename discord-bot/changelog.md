@@ -1,6 +1,6 @@
 # PHMC Discord Bot — Changelog
 
-## UNDEPLOYED — LSPD retired from the phpBB roster scrape (2026-12-03)
+## DEPLOYED 2026-12-03 — LSPD retired from the phpBB roster scrape
 
 ### Changed
 - **`syncFactionRosters` no longer scrapes LSPD (g=44)** — the UCP roster is the source of truth there. The `[ROSTER-SYNC] Faction rosters synced` Discord line now reads `LSSD, SADCR, DAO` counts only. The `lspd` config entry is kept with `sync: false` so `getFactionRoster('lspd')` still serves the last-good `lspd-roster.json` to the API, dashboards and nameWatch — nothing downstream breaks.
