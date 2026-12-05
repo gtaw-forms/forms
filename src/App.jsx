@@ -90,6 +90,9 @@ function UpdateBanner() {
 // Lazy load non-critical components
 const GtaLogin = lazy(() => import('./components/Auth/GtaLogin.jsx'));
 const GtaCallback = lazy(() => import('./components/Auth/GtaCallback.jsx'));
+// Login revamp (Step 2): additive routes. Legacy /login + callback untouched.
+const LoginV2 = lazy(() => import('./components/Auth/LoginV2.jsx'));
+const CharacterPicker = lazy(() => import('./components/Auth/CharacterPicker.jsx'));
 const NewUIPrototype = lazy(() => import('./components/ui-new/index.jsx'));
 const MigrationUI = lazy(() => import('./components/migration-ui/index.jsx'));
 const ReportShare = lazy(() => import('./components/report-share/ReportShare.jsx'));
@@ -278,6 +281,8 @@ function App() {
                             <Routes>
                                 <Route path="/" element={<NewUIPrototype />} />
                                 <Route path="/login" element={<GtaLogin />} />
+                                <Route path="/login-v2" element={<LoginV2 />} />
+                                <Route path="/pick-character" element={<CharacterPicker />} />
                                 <Route path="/auth/gta/callback" element={<GtaCallback />} />
                                 <Route path="/admin" element={<ProtectedRoute><Admin formData={formData} setFormData={setFormData} showNotification={showNotification} /></ProtectedRoute>} />
                                 <Route path="/ui-prototype" element={<NewUIPrototype />} />

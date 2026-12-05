@@ -18,6 +18,10 @@ const triggerFunction = async (functionName, data) => {
 
 export const triggerValidateGtaWorldToken = (data) => triggerFunction('validateGtaWorldToken', data);
 export const triggerCheckFactionMembership = (data) => triggerFunction('checkFactionMembership', data);
+// Login revamp (Step 1/3): per-character membership + mint-after-pick. New
+// screens only — the legacy login path never calls these.
+export const triggerCheckOwnCharacters = (data) => triggerFunction('checkOwnCharacters', data);
+export const triggerFinalizeCharacterSelection = (data) => triggerFunction('finalizeCharacterSelection', data);
 export const triggerFetchExternalUrl = (data) => triggerFunction('fetchExternalUrl', data);
 export const triggerRefreshGtawUser = (data) => triggerFunction('refreshGtawUser', data);
 export const triggerWebhookProxy = (webhookType, payload, webhookId = null) => {
