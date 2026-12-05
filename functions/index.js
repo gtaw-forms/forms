@@ -880,6 +880,7 @@ export const getOfficerRoster = onCall({
 
     const departments = ['lspd', 'lssd', 'sadcr', 'dao'];
     const result = {};
+    const ranks = {};
     const departmentsFailed = [];
 
     await Promise.all(departments.map(async (faction) => {
@@ -893,10 +894,21 @@ export const getOfficerRoster = onCall({
                 return;
             }
             const data = await response.json();
-            const names = (Array.isArray(data?.members) ? data.members : [])
+            const members = Array.isArray(data?.members) ? data.members : [];
+            const names = members
                 .map((member) => String(member?.name || '').replace(/\s+/g, ' ').trim().slice(0, 120))
                 .filter(Boolean);
             if (names.length > 0) result[faction] = names;
+            // UCP-sourced rosters (LSPD) carry ranks — ship them as a sidecar
+            // so the requesting-officer dropdown can show credentials. Names
+            // stay the contract; ranks are additive.
+            const rankMap = {};
+            for (const member of members) {
+                const name = String(member?.name || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+                const rank = String(member?.rank || '').trim().slice(0, 120);
+                if (name && rank) rankMap[name] = rank;
+            }
+            if (Object.keys(rankMap).length > 0) ranks[faction] = rankMap;
         } catch (err) {
             console.error(`[getOfficerRoster] roster/${faction} failed:`, err.message);
             departmentsFailed.push(faction);
@@ -913,6 +925,7 @@ export const getOfficerRoster = onCall({
 
     return {
         departments: result,
+        ranks,
         count,
         fetchedAt: Date.now(),
         departmentsFailed,

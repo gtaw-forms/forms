@@ -24,7 +24,9 @@ import { idbGet, idbSet, idbRemove } from './idbCache';
 export const OFFICER_ROSTER_KEY = 'officer-roster:snapshot';
 export const OFFICER_ROSTER_TTL_MS = 24 * 60 * 60 * 1000;
 export const OFFICER_ROSTER_DEPARTMENTS = ['lspd', 'lssd', 'sadcr', 'dao'];
-export const OFFICER_ROSTER_VERSION = 1;
+// v2 adds the optional `ranks` sidecar (UCP-sourced LSPD names carry ranks).
+// v1 snapshots are ignored so every client refetches with ranks.
+export const OFFICER_ROSTER_VERSION = 2;
 
 // Guards against a runaway/abusive payload being written to the browser cache.
 const MAX_NAMES_PER_DEPARTMENT = 5000;
@@ -66,6 +68,27 @@ export function countRosterNames(departments) {
   return total;
 }
 
+/**
+ * Normalise the ranks sidecar: { [dept]: { [name]: rank } }, keeping only
+ * entries whose name survived department normalisation. Pure.
+ */
+export function normalizeRosterRanks(ranks, departments) {
+  const out = {};
+  for (const dept of OFFICER_ROSTER_DEPARTMENTS) {
+    const valid = new Set(departments[dept] || []);
+    const map = ranks?.[dept];
+    if (!map || typeof map !== 'object') continue;
+    const clean = {};
+    for (const [rawName, rawRank] of Object.entries(map)) {
+      const name = String(rawName ?? '').trim();
+      const rank = String(rawRank ?? '').trim().slice(0, MAX_NAME_LENGTH);
+      if (name && rank && valid.has(name)) clean[name] = rank;
+    }
+    if (Object.keys(clean).length > 0) out[dept] = clean;
+  }
+  return out;
+}
+
 /** True when the snapshot is missing or older than the TTL. Pure. */
 export function isRosterStale(snapshot, now = Date.now(), ttlMs = OFFICER_ROSTER_TTL_MS) {
   if (!snapshot || !snapshot.fetchedAt) return true;
@@ -89,9 +112,11 @@ export function rosterAgeMs(snapshot, now = Date.now()) {
  */
 export function searchOfficerRoster(snapshot, rawName, department) {
   const departments = snapshot?.departments || null;
+  const ranks = snapshot?.ranks || null;
   const needle = String(rawName ?? '').trim().toLowerCase();
   if (!departments || needle.length < 2) return [];
 
+  const rankFor = (dept, name) => ranks?.[dept]?.[name] || null;
   const matchesIn = (dept) => {
     const list = Array.isArray(departments[dept]) ? departments[dept] : [];
     return list
@@ -99,7 +124,12 @@ export function searchOfficerRoster(snapshot, rawName, department) {
         const lower = name.toLowerCase();
         return lower === needle || lower.includes(needle);
       })
-      .map((name) => ({ name, department: dept }));
+      .map((name) => {
+        const hit = { name, department: dept };
+        const rank = rankFor(dept, name);
+        if (rank) hit.rank = rank;
+        return hit;
+      });
   };
 
   const wanted = String(department ?? '').trim().toLowerCase();
@@ -124,16 +154,17 @@ export function searchOfficerRoster(snapshot, rawName, department) {
   return alternatives;
 }
 
-/** Read the stored snapshot, or null. Never throws. */
+/** Read the stored snapshot, or null. Never throws. v1 snapshots (no ranks) are ignored. */
 export async function readOfficerRoster() {
   const snapshot = await idbGet(OFFICER_ROSTER_KEY);
   if (!snapshot || typeof snapshot !== 'object') return null;
+  if (snapshot.v !== OFFICER_ROSTER_VERSION) return null;
   if (!snapshot.departments || countRosterNames(snapshot.departments) === 0) return null;
   return snapshot;
 }
 
 /** Persist one snapshot. Returns it, or null if the write was a no-op. */
-export async function writeOfficerRoster(departments, source = 'callable') {
+export async function writeOfficerRoster(departments, source = 'callable', ranks = null) {
   const normalized = normalizeRosterDepartments(departments);
   if (countRosterNames(normalized) === 0) return null;
   const snapshot = {
@@ -141,6 +172,7 @@ export async function writeOfficerRoster(departments, source = 'callable') {
     fetchedAt: Date.now(),
     source,
     departments: normalized,
+    ranks: normalizeRosterRanks(ranks, normalized),
   };
   await idbSet(OFFICER_ROSTER_KEY, snapshot);
   return snapshot;
@@ -164,8 +196,12 @@ export async function refreshOfficerRoster(fetchDepartments, { force = false, no
 
   inflightRefresh = (async () => {
     try {
-      const departments = await fetchDepartments();
-      const written = await writeOfficerRoster(departments);
+      // The fetcher may return departments-only (legacy) or
+      // { departments, ranks } (getOfficerRoster with the ranks sidecar).
+      const fetched = await fetchDepartments();
+      const departments = fetched?.departments || fetched;
+      const ranks = fetched?.ranks || null;
+      const written = await writeOfficerRoster(departments, 'callable', ranks);
       if (written) return written;
       console.warn('[OfficerRoster] Refresh returned no names — keeping the previous snapshot.');
       return cached;

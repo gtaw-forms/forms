@@ -1,10 +1,15 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
-  OFFICER_ROSTER_TTL_MS, countRosterNames, isRosterStale, rosterAgeMs,
-  normalizeRosterDepartments, searchOfficerRoster, refreshOfficerRoster,
+  OFFICER_ROSTER_TTL_MS, OFFICER_ROSTER_VERSION, countRosterNames, isRosterStale, rosterAgeMs,
+  normalizeRosterDepartments, normalizeRosterRanks, searchOfficerRoster, refreshOfficerRoster,
 } from '../src/utils/officerRosterCache';
 
-const snapshot = (departments, fetchedAt = Date.now()) => ({ fetchedAt, departments });
+const snapshot = (departments, fetchedAt = Date.now(), ranks = undefined) => ({
+  v: OFFICER_ROSTER_VERSION,
+  fetchedAt,
+  departments,
+  ...(ranks ? { ranks } : {}),
+});
 
 describe('officer roster snapshot cache', () => {
   it('normalises names: trims, collapses spaces, de-dupes case-insensitively, sorts', () => {
@@ -78,5 +83,37 @@ describe('officer roster snapshot cache', () => {
 
     const failed = await refreshOfficerRoster(async () => { throw new Error('callable down'); }, { force: true });
     expect(failed).toBeNull();
+  });
+
+  it('keeps only ranks whose names survived normalisation', () => {
+    const departments = normalizeRosterDepartments({ lspd: ['Roger Callaghan'] });
+    expect(normalizeRosterRanks({
+      lspd: { 'Roger Callaghan': 'Sergeant', 'Nobody Here': 'Officer', '': 'Cadet' },
+      lssd: 'not-an-object',
+    }, departments)).toEqual({ lspd: { 'Roger Callaghan': 'Sergeant' } });
+    expect(normalizeRosterRanks(null, departments)).toEqual({});
+  });
+
+  it('attaches ranks to matches when the snapshot carries them', () => {
+    const snap = snapshot(
+      { lspd: ['Roger Callaghan'], lssd: ['Alexandra Goes'] },
+      Date.now(),
+      { lspd: { 'Roger Callaghan': 'Sergeant' } },
+    );
+    expect(searchOfficerRoster(snap, 'roger', 'lspd')).toEqual([
+      { name: 'Roger Callaghan', department: 'lspd', rank: 'Sergeant' },
+    ]);
+    // Departments without a ranks entry stay rank-free.
+    expect(searchOfficerRoster(snap, 'alexandra', '')).toEqual([
+      { name: 'Alexandra Goes', department: 'lssd' },
+    ]);
+  });
+
+  it('persists the ranks sidecar through a refresh shaped like getOfficerRoster', async () => {
+    const ok = await refreshOfficerRoster(
+      async () => ({ departments: { lspd: ['Roger Callaghan'] }, ranks: { lspd: { 'Roger Callaghan': 'Sergeant' } } }),
+      { force: true },
+    );
+    expect(ok?.ranks).toEqual({ lspd: { 'Roger Callaghan': 'Sergeant' } });
   });
 });

@@ -1192,7 +1192,7 @@ const OfficerSearch = ({ field, value, onChange, allValues, onFieldChange = () =
       if (!cancelled && cached) setRoster(cached);
       // No-op when the snapshot is under 24 h old; keeps the old copy if the
       // refresh fails (a stale roster still beats no roster).
-      const snapshot = await refreshOfficerRoster(() => triggerGetOfficerRoster().then((res) => res?.departments));
+      const snapshot = await refreshOfficerRoster(() => triggerGetOfficerRoster());
       if (!cancelled && snapshot) setRoster(snapshot);
     })();
     return () => { cancelled = true; };
@@ -1265,7 +1265,8 @@ const OfficerSearch = ({ field, value, onChange, allValues, onFieldChange = () =
         let matches = result?.matches || [];
         if (matches.length === 0 && result?.found && result?.name) {
           matches = [{ name: result.name, department: result.department || currentDept || '' }];
-          if (result.altMatch) matches.push({ name: result.altMatch.name, department: result.altMatch.department });
+          if (result.rank) matches[0].rank = result.rank;
+          if (result.altMatch) matches.push({ name: result.altMatch.name, department: result.altMatch.department, ...(result.altMatch.rank ? { rank: result.altMatch.rank } : {}) });
         }
         setSearchResults(matches);
         setNoMatch(matches.length === 0);
@@ -1340,7 +1341,9 @@ const OfficerSearch = ({ field, value, onChange, allValues, onFieldChange = () =
                   onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-surface)'}
                   onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
                   <span style={{ color: 'var(--text)' }}>{m.name}</span>
-                  <span style={{ color: 'var(--text-faint)', fontFamily: 'var(--mono)', fontSize: 11 }}>{m.department?.toUpperCase()}</span>
+                  <span style={{ color: 'var(--text-faint)', fontFamily: 'var(--mono)', fontSize: 11 }}>
+                    {m.department?.toUpperCase()}{m.rank ? ` · ${m.rank}` : ''}
+                  </span>
                 </div>
               ))}
             </div>

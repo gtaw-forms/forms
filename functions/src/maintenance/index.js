@@ -379,3 +379,85 @@ export const triggerManualMaintenance = onCall({
         return { success: false, error: error.message };
     }
 });
+
+/**
+ * syncLspdRoster — refresh the served LSPD roster from the UCP faction-1 page.
+ * (LSPD UCP plan, Step 3 — additive only.)
+ *
+ * The Firebase function owns the throttle (1h via `factions/1/metadata`,
+ * bypassed with `{ force: true }`) and the metadata write; the VPS owns the
+ * fetch + transform + file write (POST /api/ucp/lspd-roster/sync), mirroring
+ * how syncFactionMembers splits work for PHMC. No RTDB roster — the file +
+ * roster API are the store, same as LSSD/DAO.
+ */
+const LSPD_METADATA_PATH = 'factions/1/metadata';
+const LSPD_THROTTLE_MS = 60 * 60 * 1000;
+
+export const syncLspdRoster = onCall({
+    region: "europe-west2",
+    memory: "256MiB",
+    secrets: ["PHMC_CONFIG"],
+    cors: [
+        'https://gtaw-forms.github.io',
+        'https://phmc-tools.gta.world',
+        'http://localhost:3000',
+        'http://localhost:5173',
+        'http://127.0.0.1:5173'
+    ]
+}, async (request) => {
+    if (!request.auth) {
+        throw new HttpsError('unauthenticated', 'Authentication required.');
+    }
+    const isSuperAdmin = request.auth.token?.isSuperAdmin === true || request.auth.token?.accessLevel === 'superadmin';
+    const isFactionMember = request.auth.token?.isFactionMember === true;
+    if (!isSuperAdmin && !isFactionMember) {
+        throw new HttpsError('permission-denied', 'Only Faction Members or Super Admins can sync the LSPD roster.');
+    }
+
+    const force = request.data?.force === true;
+    if (!force) {
+        try {
+            const lastChecked = Number((await db.ref(LSPD_METADATA_PATH).child('lastChecked').once('value')).val() || 0);
+            if (Date.now() - lastChecked < LSPD_THROTTLE_MS) {
+                console.log('[syncLspdRoster] Skipped — last sync within the 1h throttle window.');
+                return { success: true, throttled: true };
+            }
+        } catch (err) {
+            console.warn('[syncLspdRoster] Throttle read failed (proceeding):', err.message);
+        }
+    }
+
+    if (!VPS_READ_KEY) {
+        throw new HttpsError('internal', 'Server configuration error.');
+    }
+    let result;
+    try {
+        const response = await fetch(`${VPS_BASE_URL}/api/ucp/lspd-roster/sync`, {
+            method: 'POST',
+            headers: { 'x-api-key': VPS_READ_KEY },
+            signal: AbortSignal.timeout(60000),
+        });
+        if (!response.ok) {
+            const text = await response.text().catch(() => '');
+            throw new Error(`VPS sync returned ${response.status}${text ? `: ${text.slice(0, 200)}` : ''}`);
+        }
+        result = await response.json();
+    } catch (err) {
+        console.error('[syncLspdRoster] VPS sync failed:', err.message);
+        throw new HttpsError('internal', `LSPD roster sync failed: ${err.message}`);
+    }
+
+    try {
+        await db.ref(LSPD_METADATA_PATH).update({
+            lastChecked: new Date().toISOString(),
+            lastUpdated: new Date().toISOString(),
+            count: result.count || 0,
+            source: 'ucp',
+        });
+    } catch (err) {
+        console.warn('[syncLspdRoster] Metadata write failed (non-fatal):', err.message);
+    }
+
+    console.log(`[syncLspdRoster] Synced ${result.count || 0} LSPD members from UCP.`);
+    return { success: true, count: result.count || 0, throttled: false };
+});

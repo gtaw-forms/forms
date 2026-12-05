@@ -38,6 +38,7 @@ export const triggerCheckOfficerName = (data) => triggerFunction('checkOfficerNa
 // Full roster snapshot (name-only, ~9 KB) cached in IndexedDB for 24 h — backs
 // the offline-safe officer autocomplete. See src/utils/officerRosterCache.js.
 export const triggerGetOfficerRoster = () => triggerFunction('getOfficerRoster', {});
+export const triggerSyncLspdRoster = (data) => triggerFunction('syncLspdRoster', data);
 export const triggerGetAgencyCredentials = () => triggerFunction('getAgencyCredentials', {});
 export const triggerGetCctvData = (data) => triggerFunction('getCctvData', data);
 export const triggerCctvFetch = () => triggerFunction('triggerCctvFetch', {});
