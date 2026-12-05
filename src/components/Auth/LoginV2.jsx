@@ -3,9 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import GtaWorldLoginButton from './GtaWorldLoginButton';
 
 /**
- * LoginV2 — login-revamp Step 2 entry screen (new route, legacy /login untouched).
- * Single "Login with GTA World" button, no role toggle: the role is derived
- * from the picked character (member -> employee, otherwise limited shell).
+ * LoginV2 — the login entry screen (the legacy /login page was removed
+ * 2026-12-06; /login redirects here). Single "Login with GTA World" button,
+ * no role toggle: the role is derived from the picked character (member ->
+ * employee, otherwise limited shell).
  * OAuth returnPath lands on #/pick-character.
  */
 const LoginV2 = () => {

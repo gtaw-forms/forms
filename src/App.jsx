@@ -88,9 +88,9 @@ function UpdateBanner() {
 }
 
 // Lazy load non-critical components
-const GtaLogin = lazy(() => import('./components/Auth/GtaLogin.jsx'));
 const GtaCallback = lazy(() => import('./components/Auth/GtaCallback.jsx'));
-// Login revamp (Step 2): additive routes. Legacy /login + callback untouched.
+// Login revamp: /login-v2 + /pick-character replace the removed legacy /login
+// (GtaLogin deleted 2026-12-06). /login redirects to /login-v2 for bookmarks.
 const LoginV2 = lazy(() => import('./components/Auth/LoginV2.jsx'));
 const CharacterPicker = lazy(() => import('./components/Auth/CharacterPicker.jsx'));
 const NewUIPrototype = lazy(() => import('./components/ui-new/index.jsx'));
@@ -280,7 +280,7 @@ function App() {
                         <Suspense fallback={<AppLoadingScreen />}>
                             <Routes>
                                 <Route path="/" element={<NewUIPrototype />} />
-                                <Route path="/login" element={<GtaLogin />} />
+                                <Route path="/login" element={<Navigate to="/login-v2" replace />} />
                                 <Route path="/login-v2" element={<LoginV2 />} />
                                 <Route path="/pick-character" element={<CharacterPicker />} />
                                 <Route path="/auth/gta/callback" element={<GtaCallback />} />

@@ -175,8 +175,13 @@ const CharacterPicker = () => {
                 }));
             } catch { /* non-fatal */ }
 
-            window.location.hash = '#/';
-            window.location.reload();
+            // Single-step navigation: the old hash-then-reload let the hashchange
+            // task render '/' in the STALE tree (staged picker user) before
+            // reload() tore the page down — anything throwing there flashed the
+            // error boundary, then the reload "fixed itself". replace()
+            // unloads straight into the app (no transient render) and keeps
+            // the picker out of history.
+            window.location.replace(`${window.location.pathname}${window.location.search}#/`);
         } catch (err) {
             console.error('[CharacterPicker] Pick failed:', err);
             setFatal(err?.message || 'Sign in failed — please try again.');

@@ -16,7 +16,7 @@ const ProtectedRoute = ({ children }) => {
 
     // Allow access if user is authenticated via either Firebase or GTA World OAuth
     if (!user && !isGtaAuthenticated) {
-        return <Navigate to="/login" />;
+        return <Navigate to="/login-v2" />;
     }
 
     return children;
