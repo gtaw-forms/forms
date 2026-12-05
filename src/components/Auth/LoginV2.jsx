@@ -1,0 +1,58 @@
+import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import GtaWorldLoginButton from './GtaWorldLoginButton';
+
+/**
+ * LoginV2 — login-revamp Step 2 entry screen (new route, legacy /login untouched).
+ * Single "Login with GTA World" button, no role toggle: the role is derived
+ * from the picked character (member -> employee, otherwise limited shell).
+ * OAuth returnPath lands on #/pick-character.
+ */
+const LoginV2 = () => {
+    const [error, setError] = useState('');
+    const navigate = useNavigate();
+
+    return (
+        <div style={styles.page}>
+            <div style={styles.card}>
+                <h2 style={styles.title}>Department Records Database</h2>
+                <p style={styles.subtitle}>Sign in to access the records system</p>
+                {error && <p style={styles.error}>{error}</p>}
+                <GtaWorldLoginButton
+                    returnPath="#/pick-character"
+                    role="picker"
+                    style={styles.button}
+                    onInitiate={() => setError('')}
+                    onError={(message) => setError(`GTA World Login Error: ${message}`)}
+                    onSuccess={() => navigate('/pick-character')}
+                >
+                    Login with GTA World
+                </GtaWorldLoginButton>
+                <p style={styles.hint}>You will be redirected to the GTA World UCP to authenticate.</p>
+            </div>
+        </div>
+    );
+};
+
+const styles = {
+    page: {
+        minHeight: '100vh', background: '#0a0f1e', color: '#f1f5f9',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16,
+        fontFamily: 'Inter, system-ui, sans-serif',
+    },
+    card: {
+        width: '100%', maxWidth: 420, background: '#141d33',
+        border: '1px solid #263354', borderRadius: 16, padding: '32px 28px',
+        textAlign: 'center',
+    },
+    title: { margin: '0 0 4px', fontSize: 20, fontWeight: 800 },
+    subtitle: { color: '#94a3b8', margin: '0 0 24px', fontSize: 14 },
+    button: {
+        width: '100%', padding: '12px', fontWeight: 700,
+        background: '#eab308', border: 'none', borderRadius: 999, cursor: 'pointer',
+    },
+    hint: { color: '#64748b', fontSize: 12, margin: '16px 0 0' },
+    error: { color: '#f87171', fontSize: 13 },
+};
+
+export default LoginV2;

@@ -1,0 +1,289 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { signInWithCustomToken } from 'firebase/auth';
+import { auth } from '../../firebase';
+import useGtaWorldAuth from '../../hooks/useGtaWorldAuth';
+import {
+    getCurrentUser,
+    getAccessToken,
+    storeUser,
+} from '../../services/gtaWorldAuth';
+import {
+    triggerCheckOwnCharacters,
+    triggerFinalizeCharacterSelection,
+} from '../../services/firebaseFunctions';
+
+const LAST_CHARACTER_KEY = 'phmc_last_character';
+
+const readLastCharacter = () => {
+    try {
+        const raw = localStorage.getItem(LAST_CHARACTER_KEY);
+        return raw ? JSON.parse(raw) : null;
+    } catch {
+        return null;
+    }
+};
+
+const ucpDisplayName = (raw) => {
+    if (!raw) return 'Unknown';
+    if (raw.characterName) return raw.characterName;
+    if (raw.name) return raw.name;
+    const full = `${raw.firstname || ''} ${raw.lastname || ''}`.trim();
+    return full || 'Unknown';
+};
+
+const initialsOf = (name) => {
+    const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return '?';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+};
+
+const formatLastSeen = (at) => {
+    if (!at) return '';
+    try {
+        const d = new Date(at);
+        const date = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+        const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+        return `Last signed in ${date}, ${time} UTC`;
+    } catch {
+        return '';
+    }
+};
+
+/**
+ * CharacterPicker — login-revamp Step 2 (new screen, legacy flow untouched).
+ * Route: #/pick-character (returnPath set by LoginV2). Lists the UCP
+ * characters immediately after OAuth; membership badges fill in async via the
+ * checkOwnCharacters callable (per-ID only — the roster never reaches us).
+ * On pick, finalizeCharacterSelection mints the token FOR that character,
+ * we sign in with it, persist, and reload into the app.
+ */
+const CharacterPicker = () => {
+    const navigate = useNavigate();
+    // Race fix: GtaCallback navigates here BEFORE the background OAuth
+    // processing finishes (storeUser lands ~1-2s later). A one-time
+    // localStorage read therefore sees "no session" and dead-ends on the
+    // expired screen. Subscribe to the context instead: while the callback
+    // is in flight isLoading is true (we show a spinner); the character list
+    // derives the moment setUser lands.
+    const { user: ctxUser, isLoading } = useGtaWorldAuth();
+    const [session] = useState(() => getCurrentUser());
+    const effectiveSession = ctxUser || session;
+    const [badges, setBadges] = useState({});
+    const [badgeError, setBadgeError] = useState(null);
+    const [pickingId, setPickingId] = useState(null);
+    const [fatal, setFatal] = useState(null);
+
+    const characters = useMemo(() => {
+        const list = effectiveSession?.character || effectiveSession?.characters || [];
+        return list
+            .map((entry) => entry?.character || entry)
+            .filter((raw) => raw && raw.id != null)
+            .map((raw) => ({ id: String(raw.id), name: ucpDisplayName(raw) }));
+    }, [effectiveSession]);
+
+    const last = useMemo(() => readLastCharacter(), []);
+
+    const ordered = useMemo(() => {
+        if (!last || characters.length === 0) return { previous: null, others: characters };
+        const prev = characters.find((c) => c.id === String(last.id));
+        if (!prev) return { previous: null, others: characters };
+        return { previous: prev, others: characters.filter((c) => c.id !== prev.id) };
+    }, [characters, last]);
+
+    // Annotate rows in the background — never blocks the list itself.
+    useEffect(() => {
+        if (characters.length === 0) return;
+        let cancelled = false;
+        const annotate = async () => {
+            try {
+                const accessToken = getAccessToken();
+                if (!accessToken) return;
+                const res = await triggerCheckOwnCharacters({
+                    accessToken,
+                    characterIds: characters.map((c) => c.id),
+                });
+                if (!cancelled && res?.characters) setBadges(res.characters);
+            } catch (err) {
+                if (!cancelled) {
+                    console.warn('[CharacterPicker] Badge lookup failed (non-fatal):', err?.message || err);
+                    setBadgeError('Rank lookup is unavailable — you can still sign in.');
+                }
+            }
+        };
+        annotate();
+        return () => { cancelled = true; };
+    }, [characters]);
+
+    if (!effectiveSession || characters.length === 0) {
+        // Callback still processing (or Firebase Auth still settling):
+        // wait for it instead of declaring the session dead.
+        if (isLoading) {
+            return (
+                <div style={styles.page}>
+                    <div style={styles.card}>
+                        <h2 style={styles.title}>Select Your Character</h2>
+                        <p style={styles.subtitle}>Completing sign-in — fetching your characters…</p>
+                    </div>
+                </div>
+            );
+        }
+        return (
+            <div style={styles.page}>
+                <div style={styles.card}>
+                    <h2 style={styles.title}>Select Your Character</h2>
+                    <p style={styles.subtitle}>Your login session has expired.</p>
+                    <button style={styles.primary} onClick={() => navigate('/login-v2')}>
+                        Back to sign in
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
+    const pick = async (charId) => {
+        if (pickingId) return;
+        setPickingId(charId);
+        setFatal(null);
+        try {
+            const accessToken = getAccessToken();
+            if (!accessToken) throw new Error('Session expired — please sign in again.');
+            const res = await triggerFinalizeCharacterSelection({ accessToken, characterId: charId });
+            if (!res?.firebaseCustomToken) throw new Error('Session could not be started — please try again.');
+            await signInWithCustomToken(auth, res.firebaseCustomToken);
+
+            const pickedName = res.character?.characterName
+                || characters.find((c) => c.id === charId)?.name
+                || 'Unknown';
+            const updatedUser = {
+                ...effectiveSession,
+                loginRole: res.loginRole || (res.isFactionMember ? 'employee' : 'non-employee'),
+                isFactionMember: res.isFactionMember,
+                faction: res.character || null,
+                permissions: res.permissions || [],
+                accessLevel: res.accessLevel || 'none',
+                allFactionCharacters: res.allFactionCharacters || [],
+            };
+            storeUser(updatedUser);
+            try {
+                localStorage.setItem(LAST_CHARACTER_KEY, JSON.stringify({
+                    id: charId, name: pickedName, at: new Date().toISOString(),
+                }));
+            } catch { /* non-fatal */ }
+
+            window.location.hash = '#/';
+            window.location.reload();
+        } catch (err) {
+            console.error('[CharacterPicker] Pick failed:', err);
+            setFatal(err?.message || 'Sign in failed — please try again.');
+            setPickingId(null);
+        }
+    };
+
+    const renderRow = (c, showLastSeen) => {
+        const badge = badges[c.id];
+        const member = badge?.isMember === true;
+        const busy = pickingId === c.id;
+        const sub = badge
+            ? (member ? `${c.id} · ${badge.rank || 'PHMC Staff'}` : `Character #${c.id}`)
+            : `Character #${c.id}`;
+        return (
+            <button
+                key={c.id}
+                style={{ ...styles.row, ...(pickingId && !busy ? styles.rowDim : {}) }}
+                onClick={() => pick(c.id)}
+                disabled={!!pickingId}
+            >
+                <span style={styles.avatar}>{initialsOf(badge?.characterName || c.name)}</span>
+                <span style={styles.rowText}>
+                    <span style={styles.rowName}>
+                        {badge?.characterName || c.name}
+                        {member && <span style={styles.acBadge}>AC</span>}
+                    </span>
+                    <span style={styles.rowSub}>{sub}</span>
+                    {showLastSeen && last?.at && <span style={styles.rowSub}>{formatLastSeen(last.at)}</span>}
+                </span>
+                {busy
+                    ? <span style={styles.rowArrow}>…</span>
+                    : (member
+                        ? <span style={styles.factionPill}>Faction</span>
+                        : <span style={styles.limitedPill}>Limited</span>)}
+            </button>
+        );
+    };
+
+    return (
+        <div style={styles.page}>
+            <div style={styles.card}>
+                <h2 style={styles.title}>Select Your Character</h2>
+                <p style={styles.subtitle}>Choose which character you&apos;d like to sign in as</p>
+                {badgeError && <p style={styles.warn}>{badgeError}</p>}
+                {fatal && <p style={styles.error}>{fatal}</p>}
+                {ordered.previous && (
+                    <>
+                        <p style={styles.section}>PREVIOUSLY USED</p>
+                        {renderRow(ordered.previous, true)}
+                    </>
+                )}
+                {ordered.others.length > 0 && (
+                    <>
+                        <p style={styles.section}>OTHER CHARACTERS</p>
+                        {ordered.others.map((c) => renderRow(c, false))}
+                    </>
+                )}
+            </div>
+        </div>
+    );
+};
+
+const styles = {
+    page: {
+        minHeight: '100vh', background: '#0a0f1e', color: '#f1f5f9',
+        display: 'flex', justifyContent: 'center', padding: '48px 16px',
+        fontFamily: 'Inter, system-ui, sans-serif',
+    },
+    card: { width: '100%', maxWidth: 560 },
+    title: { textAlign: 'center', margin: '0 0 4px', fontSize: 26, fontWeight: 800 },
+    subtitle: { textAlign: 'center', color: '#94a3b8', margin: '0 0 24px', fontSize: 14 },
+    section: {
+        color: '#94a3b8', fontSize: 11, letterSpacing: '0.12em',
+        fontWeight: 700, margin: '20px 4px 8px',
+    },
+    row: {
+        display: 'flex', alignItems: 'center', gap: 12, width: '100%',
+        background: '#141d33', border: '1px solid #263354', borderRadius: 12,
+        padding: '12px 14px', marginBottom: 10, cursor: 'pointer',
+        color: '#f1f5f9', textAlign: 'left',
+    },
+    rowDim: { opacity: 0.55 },
+    avatar: {
+        width: 42, height: 42, borderRadius: '50%', flex: 'none',
+        background: '#2f6fed', display: 'flex', alignItems: 'center',
+        justifyContent: 'center', fontWeight: 800, fontSize: 14,
+    },
+    rowText: { display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 0 },
+    rowName: { fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 },
+    acBadge: {
+        fontSize: 10, fontWeight: 800, color: '#e879f9',
+        border: '1px solid #e879f9', borderRadius: 4, padding: '1px 5px',
+    },
+    rowSub: { color: '#94a3b8', fontSize: 12.5 },
+    rowArrow: { color: '#64748b', fontSize: 18 },
+    factionPill: {
+        fontSize: 11, fontWeight: 700, color: '#7ee2ae',
+        border: '1px solid #1f9d63', borderRadius: 999, padding: '3px 10px', flex: 'none',
+    },
+    limitedPill: {
+        fontSize: 11, fontWeight: 700, color: '#94a3b8',
+        border: '1px solid #334155', borderRadius: 999, padding: '3px 10px', flex: 'none',
+    },
+    primary: {
+        width: '100%', background: '#2f6fed', color: '#fff', border: 0,
+        borderRadius: 10, padding: '12px', fontWeight: 700, cursor: 'pointer',
+    },
+    warn: { color: '#f2c94c', fontSize: 13, textAlign: 'center' },
+    error: { color: '#f87171', fontSize: 13, textAlign: 'center' },
+};
+
+export default CharacterPicker;

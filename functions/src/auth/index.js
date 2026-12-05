@@ -844,3 +844,280 @@ export const checkFactionMembership = onCall({
         });
     }
 });
+
+/**
+ * checkOwnCharacters — per-character PHMC membership for the caller's OWN UCP
+ * characters (login-revamp Step 1, additive only — existing callables untouched).
+ *
+ * Why this exists: the new character picker must badge each row
+ * (employee rank vs Limited) WITHOUT downloading `factions/364/members`.
+ * Ownership is verified server-side: the UCP profile is fetched with the
+ * supplied access token and any requested id not on that account is ignored.
+ *
+ * Auth: intentionally does NOT require Firebase Auth — it runs in the picker,
+ * which paints before/parellel to the minimal Firebase sign-in. The valid UCP
+ * access token IS the credential here.
+ *
+ * Request data: { accessToken: string, characterIds: string[] } (max 20 ids).
+ * Returns: { characters: { [id]: { isMember, characterName, rank, scriptRank } },
+ *   checkedIds, ignoredIds, isElevated, timestamp } — roster records for other
+ *   accounts are never returned.
+ */
+export const checkOwnCharacters = onCall({
+    region: "europe-west2",
+    memory: "256MiB",
+    cors: [
+        'https://gtaw-forms.github.io',
+        'https://phmc-tools.gta.world',
+        'http://localhost:3000',
+        'http://localhost:5173',
+        'http://127.0.0.1:5173'
+    ]
+}, async (request) => {
+    const { accessToken, characterIds } = request.data || {};
+
+    if (!accessToken || typeof accessToken !== 'string') {
+        throw new functions.https.HttpsError('invalid-argument', 'accessToken is required.');
+    }
+    if (!characterIds || !Array.isArray(characterIds) || characterIds.length === 0) {
+        throw new functions.https.HttpsError('invalid-argument', 'characterIds array is required.');
+    }
+
+    const requested = [...new Set(characterIds.map((id) => String(id).trim()).filter(Boolean))].slice(0, 20);
+    if (requested.length === 0) {
+        throw new functions.https.HttpsError('invalid-argument', 'characterIds array is required.');
+    }
+
+    // Verify ownership server-side: fetch the UCP profile with the token.
+    let finalUser;
+    try {
+        const userResponse = await fetchUcpUserProfile(accessToken, { tag: 'checkOwnCharacters' });
+        if (!userResponse.ok) {
+            if (userResponse.status === 401 || userResponse.status === 403) {
+                throw new functions.https.HttpsError('unauthenticated', 'GTA World session expired — please log in again.');
+            }
+            throw new functions.https.HttpsError('internal', `GTA World profile request failed (HTTP ${userResponse.status}).`);
+        }
+        const body = await userResponse.json();
+        finalUser = body?.user || body;
+    } catch (err) {
+        if (err instanceof functions.https.HttpsError) throw err;
+        console.error('[checkOwnCharacters] UCP profile fetch failed:', err?.message || err);
+        throw new functions.https.HttpsError('unavailable', 'GTA World login servers are not responding right now. Please try again in a minute.');
+    }
+
+    if (!finalUser || finalUser.id == null) {
+        throw new functions.https.HttpsError('internal', 'Invalid user data received from GTA World API.');
+    }
+
+    const characterArray = finalUser.character || finalUser.characters || [];
+    const ownById = new Map();
+    for (const entry of characterArray) {
+        const raw = entry?.character || entry;
+        if (!raw || raw.id == null) continue;
+        ownById.set(String(raw.id), raw);
+    }
+
+    const ownedIds = requested.filter((id) => ownById.has(id));
+    const ignoredIds = requested.filter((id) => !ownById.has(id));
+    if (ignoredIds.length > 0) {
+        console.warn(`[checkOwnCharacters] Ignored ${ignoredIds.length} id(s) not on UCP account ${finalUser.id}.`);
+    }
+
+    const characters = {};
+    if (ownedIds.length > 0) {
+        const membersSnapshot = await db.ref('factions/364/members').once('value');
+        const allMembers = membersSnapshot.val() || {};
+        for (const id of ownedIds) {
+            const raw = ownById.get(id);
+            const resolved = resolveRosterCharacter(raw, allMembers);
+            if (resolved) {
+                characters[id] = {
+                    isMember: true,
+                    characterName: resolved.memberData.characterName || null,
+                    rank: resolved.memberData.rank || null,
+                    scriptRank: resolved.memberData.scriptRank ?? 0,
+                };
+            } else {
+                const fallbackName = raw.characterName || raw.name
+                    || `${raw.firstname || ''} ${raw.lastname || ''}`.trim() || null;
+                characters[id] = {
+                    isMember: false,
+                    characterName: fallbackName,
+                    rank: null,
+                    scriptRank: 0,
+                };
+            }
+        }
+    }
+
+    let isElevated = isStaffRole(finalUser?.role?.role_id);
+    if (!isElevated) {
+        try {
+            const adminConfig = await getSuperAdminConfig();
+            isElevated = !!adminConfig.ucp_names?.[finalUser.username];
+        } catch (err) {
+            console.warn('[checkOwnCharacters] Superadmin check skipped:', err?.message || err);
+        }
+    }
+
+    return {
+        characters,
+        checkedIds: requested,
+        ignoredIds,
+        isElevated,
+        timestamp: new Date().toISOString()
+    };
+});
+
+/**
+ * finalizeCharacterSelection — mint the Firebase custom token for the PICKED
+ * character (login-revamp Step 3, additive only — existing callables untouched).
+ *
+ * Why this exists: author-scoped RTDB rules match `$uid` against
+ * `auth.token.characterName`, so the final token must carry the picked
+ * character's name — not the highest-rank member, not null. Ownership is
+ * verified server-side via the UCP access token, same as checkOwnCharacters.
+ *
+ * Auth: intentionally does NOT require Firebase Auth — it runs in the picker
+ * before the final sign-in. The valid UCP access token IS the credential.
+ *
+ * Request data: { accessToken: string, characterId: string } (single pick).
+ * Returns: { firebaseCustomToken, character, isFactionMember, permissions,
+ *   accessLevel, allFactionCharacters, loginRole, isElevated, timestamp }.
+ * Non-members get character=null + factual membership; the client then signs
+ * in with the token and enters the limited shell.
+ */
+export const finalizeCharacterSelection = onCall({
+    region: "europe-west2",
+    memory: "256MiB",
+    cors: [
+        'https://gtaw-forms.github.io',
+        'https://phmc-tools.gta.world',
+        'http://localhost:3000',
+        'http://localhost:5173',
+        'http://127.0.0.1:5173'
+    ]
+}, async (request) => {
+    const { accessToken, characterId } = request.data || {};
+
+    if (!accessToken || typeof accessToken !== 'string') {
+        throw new functions.https.HttpsError('invalid-argument', 'accessToken is required.');
+    }
+    const pickedId = String(characterId || '').trim();
+    if (!pickedId) {
+        throw new functions.https.HttpsError('invalid-argument', 'characterId is required.');
+    }
+
+    // Verify ownership server-side: fetch the UCP profile with the token.
+    let finalUser;
+    try {
+        const userResponse = await fetchUcpUserProfile(accessToken, { tag: 'finalizeCharacter' });
+        if (!userResponse.ok) {
+            if (userResponse.status === 401 || userResponse.status === 403) {
+                throw new functions.https.HttpsError('unauthenticated', 'GTA World session expired — please log in again.');
+            }
+            throw new functions.https.HttpsError('internal', `GTA World profile request failed (HTTP ${userResponse.status}).`);
+        }
+        const body = await userResponse.json();
+        finalUser = body?.user || body;
+    } catch (err) {
+        if (err instanceof functions.https.HttpsError) throw err;
+        console.error('[finalizeCharacterSelection] UCP profile fetch failed:', err?.message || err);
+        throw new functions.https.HttpsError('unavailable', 'GTA World login servers are not responding right now. Please try again in a minute.');
+    }
+
+    if (!finalUser || finalUser.id == null) {
+        throw new functions.https.HttpsError('internal', 'Invalid user data received from GTA World API.');
+    }
+
+    const characterArray = finalUser.character || finalUser.characters || [];
+    const pickedRaw = characterArray
+        .map((entry) => entry?.character || entry)
+        .find((raw) => raw && String(raw.id) === pickedId);
+    if (!pickedRaw) {
+        console.warn(`[finalizeCharacterSelection] Character ${pickedId} is not on UCP account ${finalUser.id} — refusing.`);
+        throw new functions.https.HttpsError('permission-denied', 'That character is not on your GTA World account.');
+    }
+
+    // Resolve the pick against the roster (server-side; roster never leaves).
+    const membersSnapshot = await db.ref('factions/364/members').once('value');
+    const allMembers = membersSnapshot.val() || {};
+    const resolved = resolveRosterCharacter(pickedRaw, allMembers);
+
+    const isGtawStaff = isStaffRole(finalUser?.role?.role_id);
+    let isSuperAdmin = isGtawStaff;
+    if (!isSuperAdmin) {
+        try {
+            const adminConfig = await getSuperAdminConfig();
+            isSuperAdmin = !!adminConfig.ucp_names?.[finalUser.username];
+        } catch (err) {
+            console.warn('[finalizeCharacterSelection] Superadmin check skipped:', err?.message || err);
+        }
+    }
+    const isElevated = isSuperAdmin || isGtawStaff;
+
+    const memberData = resolved ? {
+        characterId: resolved.key,
+        characterName: resolved.memberData.characterName,
+        rank: resolved.memberData.rank,
+        scriptRank: resolved.memberData.scriptRank
+    } : null;
+
+    // All of the account's PHMC characters (for the in-app character switcher).
+    const factionMembers = [];
+    for (const entry of characterArray) {
+        const raw = entry?.character || entry;
+        if (!raw || raw.id == null) continue;
+        const match = resolveRosterCharacter(raw, allMembers);
+        if (!match) continue;
+        factionMembers.push({
+            character: {
+                characterId: match.key,
+                characterName: match.memberData.characterName,
+                rank: match.memberData.rank,
+                scriptRank: match.memberData.scriptRank
+            },
+            permissions: getPermissionsForRank(match.memberData.scriptRank, isElevated),
+            accessLevel: getAccessLevel(match.memberData.scriptRank, finalUser.username, isElevated)
+        });
+    }
+
+    // Claims mirror processGtaWorldAuth — except characterName is the PICK,
+    // not the highest-rank member. Elevated keeps the full grant.
+    const pickedRank = memberData?.scriptRank ?? 0;
+    const isMember = !!memberData;
+    const additionalClaims = {
+        gtawUsername: finalUser.username,
+        oauthName: finalUser.username,
+        characterName: memberData?.characterName || null,
+        displayCharacterName: resolveDisplayCharacterName(finalUser, memberData),
+        isFactionMember: isMember,
+        accessLevel: isElevated ? getAccessLevel(0, finalUser.username, isSuperAdmin) : getAccessLevel(pickedRank, finalUser.username, false),
+        isSuperAdmin: isElevated,
+        permissions: isElevated ? getPermissionsForRank(0, true) : getPermissionsForRank(pickedRank, false)
+    };
+
+    let firebaseCustomToken = null;
+    try {
+        firebaseCustomToken = await auth.createCustomToken(`gtaw:${finalUser.id}`, additionalClaims);
+    } catch (tokenError) {
+        console.error('[finalizeCharacterSelection] Custom token mint failed:', tokenError?.message || tokenError);
+        throw new functions.https.HttpsError('internal', 'Could not start your session — please try again.');
+    }
+
+    console.log(`[finalizeCharacterSelection] ${finalUser.username} picked ${pickedId} (member=${isMember}, elevated=${isElevated})`);
+
+    return {
+        success: true,
+        firebaseCustomToken,
+        character: memberData,
+        isFactionMember: isMember,
+        permissions: additionalClaims.permissions,
+        accessLevel: additionalClaims.accessLevel,
+        allFactionCharacters: factionMembers,
+        loginRole: (isMember || isElevated) ? 'employee' : 'non-employee',
+        isElevated,
+        timestamp: new Date().toISOString()
+    };
+});

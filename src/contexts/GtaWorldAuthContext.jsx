@@ -28,6 +28,11 @@ import {
 
 const GtaWorldAuthContext = createContext(null);
 
+// Login revamp (Step 2): the picker flow stages as loginRole 'picker' between
+// OAuth and the character pick. It skips every blocking faction gate the same
+// way non-employee logins do — membership resolves at pick time instead.
+const isUngatedLoginRole = (role) => role === 'non-employee' || role === 'picker';
+
 // Utility to parse params from both search and hash (for HashRouter support)
 const getUrlParams = () => {
     const searchParams = new URLSearchParams(window.location.search);
@@ -101,8 +106,8 @@ export const GtaWorldAuthProvider = ({ children }) => {
 
     // Sync active character when user changes
     useEffect(() => {
-        // Non-employees don't have faction data — don't override activeCharacter
-        if (user?.loginRole === 'non-employee') return;
+        // Non-employees (and picker-staged logins) don't have faction data — don't override activeCharacter
+        if (isUngatedLoginRole(user?.loginRole)) return;
         if (user && user.isFactionMember) {
             if (!activeCharacter) {
                 setActiveCharacter(user.faction);
@@ -446,10 +451,10 @@ export const GtaWorldAuthProvider = ({ children }) => {
 
             // validate user's faction membership with grace period for transient failures
             if (user && (!code && !state || getIsInactivityWarningTriggered())) {
-                // Skip faction check entirely for non-employee logins
+                // Skip faction check entirely for non-employee / picker logins
                 const loginRole = user?.loginRole || 'employee';
-                if (loginRole === 'non-employee') {
-                    console.log('[GtaWorldAuthContext] Non-employee login detected, skipping faction check');
+                if (isUngatedLoginRole(loginRole)) {
+                    console.log(`[GtaWorldAuthContext] ${loginRole} login: skipping blocking faction check (resolves at character pick)`);
                     // Populate activeCharacter from available user data so characterName resolves
                     if (!activeCharacter) {
                         const source = user?.faction || user?.character?.[0];
@@ -527,7 +532,7 @@ export const GtaWorldAuthProvider = ({ children }) => {
             // attempt silent re-authentication so Firebase-backed features work
             // without the user having to log out and back in.
             // Non-employees are never faction members, so skip recovery entirely.
-            if (user && !auth.currentUser && !isGoogleAdmin && !isStaff && user?.loginRole !== 'non-employee') {
+            if (user && !auth.currentUser && !isGoogleAdmin && !isStaff && !isUngatedLoginRole(user?.loginRole)) {
                 console.log('[GtaWorldAuthContext] Stored session found but no Firebase auth. Attempting recovery...');
                 tryRestoreFirebaseAuth().then(restored => {
                     if (restored) {
@@ -593,7 +598,7 @@ export const GtaWorldAuthProvider = ({ children }) => {
 
     useEffect(() => {
         if (!user || isGoogleAdmin || isStaff || authLoading) return;
-        if (user?.loginRole === 'non-employee') return;
+        if (isUngatedLoginRole(user?.loginRole)) return;
 
         const faction = user.faction || null;
         const factionStale = !!faction && !(faction.characterId || faction.id);
@@ -696,7 +701,7 @@ export const GtaWorldAuthProvider = ({ children }) => {
     // REAL-TIME MEMBERSHIP ENFORCEMENT (skipped for non-employee logins)
     useEffect(() => {
         if (!user || !firebaseUser || isGoogleAdmin || isStaff) return;
-        if (user?.loginRole === 'non-employee') return;
+        if (isUngatedLoginRole(user?.loginRole)) return;
 
         const activeId = user?.faction?.characterId || user?.activeCharacter?.characterId;
         if (!activeId) return;
