@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildCollapsePocPayload, POC_PREFIX } from '../discord-bot/services/collapsePoc.js';
+import { buildCollapsePocPayload, buildEphemeralDetailPayload, POC_PREFIX } from '../discord-bot/services/collapsePoc.js';
 
 const flatten = (components) => {
     const out = [];
@@ -35,5 +35,19 @@ describe('collapsePoc payload', () => {
         expect(body).toContain(`${POC_PREFIX}close`);
         expect(body).toContain('Hide details');
         expect(flatten(payload.components).some((c) => c.type === 14)).toBe(true);
+    });
+
+    it('always offers the per-viewer detail button', () => {
+        for (const open of [false, true]) {
+            const body = JSON.stringify(buildCollapsePocPayload({ open }));
+            expect(body).toContain(`${POC_PREFIX}detail`);
+            expect(body).toContain('Details (only me)');
+        }
+    });
+
+    it('ephemeral detail is Components V2 + ephemeral and marks itself private', () => {
+        const payload = buildEphemeralDetailPayload();
+        expect(payload.flags).toBe(32768 | 64);
+        expect(JSON.stringify(payload)).toContain('Only you can see this');
     });
 });
