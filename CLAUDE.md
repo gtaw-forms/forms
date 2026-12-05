@@ -20,6 +20,12 @@
 
 ## Bot Deployment (discord-bot/ → VPS)
 
+> `discord-bot/` is gitignored (local working tree + VPS only, never GitHub —
+> untracked 2026-12-05). Deploys read the working tree, so `bot:check` /
+> `bot:deploy` work exactly as below; `tests/` still imports bot services
+> locally, but a fresh clone cannot run those tests. Revert bot changes via
+> the VPS backup the deploy tool takes, not via git.
+
 **The only supported way to deploy the bot:**
 
 ```bash
