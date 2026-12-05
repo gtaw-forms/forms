@@ -87,6 +87,34 @@ export function buildEphemeralDetailPayload() {
     };
 }
 
+/**
+ * The real Type 24 payload, kept dormant until Discord enables it for this
+ * application. Shape reported from Discord Previews:
+ *   { type: 24, items: [{ label, description, expanded, components }] }
+ * The API currently answers `UNION_TYPE_CHOICES` (24 is not in the allowed
+ * set), so nothing sends this. When the type appears, swap the prototype's
+ * repaint for this builder.
+ */
+export function buildType24Payload({
+    label = 'Case 567 - Unknown ((Autopsy Test)) [LSPD]',
+    description = 'Synopsis, toxicology and evidence',
+    expanded = false,
+    detail = detailText(),
+} = {}) {
+    return {
+        flags: MessageFlags.IsComponentsV2,
+        components: [{
+            type: 24,
+            items: [{
+                label,
+                description,
+                expanded,
+                components: [{ type: 10, content: detail }],
+            }],
+        }],
+    };
+}
+
 /** Button route for the prototype. Returns false for anything else. */
 export async function handleCollapsePoc(interaction) {
     if (!interaction.isButton() || !String(interaction.customId).startsWith(POC_PREFIX)) return false;

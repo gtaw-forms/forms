@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { buildCollapsePocPayload, buildEphemeralDetailPayload, POC_PREFIX } from '../discord-bot/services/collapsePoc.js';
+import {
+    buildCollapsePocPayload,
+    buildEphemeralDetailPayload,
+    buildType24Payload,
+    POC_PREFIX,
+} from '../discord-bot/services/collapsePoc.js';
 
 const flatten = (components) => {
     const out = [];
@@ -49,5 +54,16 @@ describe('collapsePoc payload', () => {
         const payload = buildEphemeralDetailPayload();
         expect(payload.flags).toBe(32768 | 64);
         expect(JSON.stringify(payload)).toContain('Only you can see this');
+    });
+
+    it('type 24 payload matches the reported shape', () => {
+        const payload = buildType24Payload({ expanded: true });
+        expect(payload.components[0].type).toBe(24);
+        expect(payload.components[0].items[0]).toMatchObject({
+            label: expect.any(String),
+            description: expect.any(String),
+            expanded: true,
+        });
+        expect(payload.components[0].items[0].components[0].type).toBe(10);
     });
 });
