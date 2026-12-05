@@ -446,6 +446,12 @@ client.on('interactionCreate', async (interaction) => {
         await handleAuditPocButton(interaction);
         return;
     }
+
+    // Collapsible-panel prototype (dev channel only). Remove with services/collapsePoc.js.
+    if (interaction.isButton() && interaction.customId.startsWith('collapsepoc:')) {
+        const { handleCollapsePoc } = await import('./services/collapsePoc.js');
+        if (await handleCollapsePoc(interaction)) return;
+    }
     if (interaction.isModalSubmit() && interaction.customId.startsWith('audit_poc_modal_')) {
         const { handleAuditPocModal } = await import('./services/auditPoc.js');
         await handleAuditPocModal(interaction);

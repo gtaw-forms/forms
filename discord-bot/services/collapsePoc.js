@@ -1,0 +1,76 @@
+/**
+ * collapsePoc.js — dev-only prototype of an expandable audit panel.
+ *
+ * Discord's documented component types stop at 23 (checkboxes). There is no
+ * API type 24 "collapsible"; type 24 is rejected with 50035 Invalid Form Body.
+ * This module reproduces the same user experience with what exists: the bot
+ * repaints the message with or without the detail block when the button is
+ * pressed, so the section appears and disappears in place.
+ *
+ * Scoped to the dev guild's #autopsy-dev channel. Nothing in production paths
+ * imports it except a custom_id branch in index.js.
+ */
+
+import { MessageFlags } from 'discord.js';
+
+export const POC_GUILD_ID = '476171890105384963';
+export const POC_CHANNEL_ID = '1577056249445486652';
+export const POC_PREFIX = 'collapsepoc:';
+
+const ACCENT = 0x5865f2;
+
+/** Raw Components V2 payload for the closed (`open: false`) or open panel. */
+export function buildCollapsePocPayload({ open = false } = {}) {
+    const td = (content) => ({ type: 10, content: String(content).slice(0, 4000) });
+    const children = [
+        td([
+            '## Collapsible panel - prototype',
+            'Discord does **not** have a type 24 collapsible component yet: the documented set ends at 23 and the API rejects 24 with `50035`.',
+            'This is the same behaviour built from shipped parts - press the button and the bot redraws this message with the detail block.',
+        ].join('\n')),
+    ];
+
+    if (open) {
+        children.push(
+            { type: 14, divider: true, spacing: 1 },
+            td([
+                '**Case 567 - Unknown ((Autopsy Test)) [LSPD]**',
+                '**Decedent:** Unknown ((Autopsy Test))',
+                '**Medical Examiner:** Alyson Frost',
+                '**Manner of death:** Natural',
+                '',
+                '**Detail block.** This is the content that stays hidden while the panel is collapsed. In production it could hold the synopsis, toxicology and evidence list, so the supervisor sees the three decision buttons first and opens the detail only when needed.',
+            ].join('\n')),
+        );
+    }
+
+    children.push({
+        type: 1,
+        components: [{
+            type: 2,
+            style: 2,
+            custom_id: open ? `${POC_PREFIX}close` : `${POC_PREFIX}open`,
+            label: open ? 'Hide details' : 'Show details',
+        }],
+    });
+
+    return {
+        flags: MessageFlags.IsComponentsV2,
+        components: [{ type: 17, accent_color: ACCENT, components: children }],
+    };
+}
+
+/** Button route for the prototype. Returns false for anything else. */
+export async function handleCollapsePoc(interaction) {
+    if (!interaction.isButton() || !String(interaction.customId).startsWith(POC_PREFIX)) return false;
+    if (interaction.guildId !== POC_GUILD_ID || interaction.channelId !== POC_CHANNEL_ID) {
+        await interaction.reply({
+            content: 'This prototype only runs in the dev autopsy channel.',
+            flags: MessageFlags.Ephemeral,
+        }).catch(() => {});
+        return true;
+    }
+    const open = interaction.customId === `${POC_PREFIX}open`;
+    await interaction.update(buildCollapsePocPayload({ open })).catch(() => {});
+    return true;
+}
