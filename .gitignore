@@ -74,9 +74,12 @@ docs/
 
 # plans / plan files (keep local, never commit)
 plan/
-# ad-hoc debug/probe scripts (local + VPS via SCP only — never commit;
-# they routinely carry live credentials during incident work)
-discord-bot/debug-testing-scripts/
+# Discord bot + morgue-api (local working tree + VPS only — never in git).
+# Deploys read the working tree (npm run bot:check / bot:deploy), so ignoring
+# changes nothing about shipping; it only keeps the bot out of GitHub.
+# Revert path for bot changes is the VPS backup the deploy tool takes, plus
+# manual restore — git can no longer roll it back.
+discord-bot/
 # functions (Firebase Cloud Functions API/proxy endpoints)
 # The old blanket `functions` ignore hid deployed modules that functions/index.js
 # imports (src/utils/rateLimit.js, src/auth/ucpClient.js, src/utils/imageType.js),
@@ -85,10 +88,8 @@ discord-bot/debug-testing-scripts/
 # AI context artifact
 changelog.md
 
-# Personal AdGuard Home metrics integration (kept out of public forks)
-discord-bot/aghMetrics.js
-discord-bot/services/aghMetrics.js
-discord-bot/commands/agh-dashboard.js
+# Personal AdGuard Home metrics integration (kept out of public forks;
+# subsumed by discord-bot/ above, kept explicit for visibility)
 
 # CCTV fetcher (local-only tooling: session capture, saved Chrome profile and
 # fetched history all stay off git — the profile holds a live session cookie)
