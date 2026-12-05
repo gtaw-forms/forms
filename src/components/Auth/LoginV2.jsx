@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import GtaWorldLoginButton from './GtaWorldLoginButton';
 
 /**
@@ -9,6 +10,7 @@ import GtaWorldLoginButton from './GtaWorldLoginButton';
  */
 const LoginV2 = () => {
     const [error, setError] = useState('');
+    const navigate = useNavigate();
 
     return (
         <div style={styles.page}>
@@ -22,6 +24,7 @@ const LoginV2 = () => {
                     style={styles.button}
                     onInitiate={() => setError('')}
                     onError={(message) => setError(`GTA World Login Error: ${message}`)}
+                    onSuccess={() => navigate('/pick-character')}
                 >
                     Login with GTA World
                 </GtaWorldLoginButton>

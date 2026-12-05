@@ -454,7 +454,7 @@ export const GtaWorldAuthProvider = ({ children }) => {
                 // Skip faction check entirely for non-employee / picker logins
                 const loginRole = user?.loginRole || 'employee';
                 if (isUngatedLoginRole(loginRole)) {
-                    console.log('[GtaWorldAuthContext] Non-employee login detected, skipping faction check');
+                    console.log(`[GtaWorldAuthContext] ${loginRole} login: skipping blocking faction check (resolves at character pick)`);
                     // Populate activeCharacter from available user data so characterName resolves
                     if (!activeCharacter) {
                         const source = user?.faction || user?.character?.[0];

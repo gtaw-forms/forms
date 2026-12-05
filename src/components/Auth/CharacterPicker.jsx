@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { signInWithCustomToken } from 'firebase/auth';
 import { auth } from '../../firebase';
+import useGtaWorldAuth from '../../hooks/useGtaWorldAuth';
 import {
     getCurrentUser,
     getAccessToken,
@@ -60,19 +61,27 @@ const formatLastSeen = (at) => {
  */
 const CharacterPicker = () => {
     const navigate = useNavigate();
+    // Race fix: GtaCallback navigates here BEFORE the background OAuth
+    // processing finishes (storeUser lands ~1-2s later). A one-time
+    // localStorage read therefore sees "no session" and dead-ends on the
+    // expired screen. Subscribe to the context instead: while the callback
+    // is in flight isLoading is true (we show a spinner); the character list
+    // derives the moment setUser lands.
+    const { user: ctxUser, isLoading } = useGtaWorldAuth();
     const [session] = useState(() => getCurrentUser());
+    const effectiveSession = ctxUser || session;
     const [badges, setBadges] = useState({});
     const [badgeError, setBadgeError] = useState(null);
     const [pickingId, setPickingId] = useState(null);
     const [fatal, setFatal] = useState(null);
 
     const characters = useMemo(() => {
-        const list = session?.character || session?.characters || [];
+        const list = effectiveSession?.character || effectiveSession?.characters || [];
         return list
             .map((entry) => entry?.character || entry)
             .filter((raw) => raw && raw.id != null)
             .map((raw) => ({ id: String(raw.id), name: ucpDisplayName(raw) }));
-    }, [session]);
+    }, [effectiveSession]);
 
     const last = useMemo(() => readLastCharacter(), []);
 
@@ -107,7 +116,19 @@ const CharacterPicker = () => {
         return () => { cancelled = true; };
     }, [characters]);
 
-    if (!session || characters.length === 0) {
+    if (!effectiveSession || characters.length === 0) {
+        // Callback still processing (or Firebase Auth still settling):
+        // wait for it instead of declaring the session dead.
+        if (isLoading) {
+            return (
+                <div style={styles.page}>
+                    <div style={styles.card}>
+                        <h2 style={styles.title}>Select Your Character</h2>
+                        <p style={styles.subtitle}>Completing sign-in — fetching your characters…</p>
+                    </div>
+                </div>
+            );
+        }
         return (
             <div style={styles.page}>
                 <div style={styles.card}>
@@ -136,7 +157,7 @@ const CharacterPicker = () => {
                 || characters.find((c) => c.id === charId)?.name
                 || 'Unknown';
             const updatedUser = {
-                ...session,
+                ...effectiveSession,
                 loginRole: res.loginRole || (res.isFactionMember ? 'employee' : 'non-employee'),
                 isFactionMember: res.isFactionMember,
                 faction: res.character || null,
