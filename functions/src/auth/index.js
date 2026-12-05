@@ -123,6 +123,70 @@ function resolveRosterCharacter(character, allMembers) {
 export { resolveRosterCharacter };
 
 /**
+ * LSPD UCP roster (VPS file) for picker badge resolution — shared by
+ * checkOwnCharacters + finalizeCharacterSelection.
+ *
+ * Server-to-server only: the functions runtime fetches the VPS roster file
+ * and matches ONLY the caller's own ids against it. Nothing beyond the
+ * already-returned per-id entries reaches the client.
+ */
+let lspdRosterCache = { at: 0, data: null };
+const LSPD_ROSTER_CACHE_MS = 10 * 60 * 1000;
+
+async function fetchLspdRosterMembers() {
+    if (lspdRosterCache.data && Date.now() - lspdRosterCache.at < LSPD_ROSTER_CACHE_MS) {
+        return lspdRosterCache.data;
+    }
+    const apiBase = (process.env.MORGUE_API_URL || 'https://api.frosty-dev.uk').replace(/\/$/, '');
+    const apiKey = process.env.MORGUE_API_KEY;
+    if (!apiKey) {
+        console.warn('[LSPD-ROSTER] MORGUE_API_KEY not configured — skipping LSPD match.');
+        return null;
+    }
+    try {
+        const res = await fetch(`${apiBase}/api/roster/lspd`, {
+            headers: { 'x-api-key': apiKey },
+            signal: AbortSignal.timeout(10000),
+        });
+        if (!res.ok) {
+            console.warn(`[LSPD-ROSTER] VPS roster fetch HTTP ${res.status} — keeping previous.`);
+            return lspdRosterCache.data;
+        }
+        const body = await res.json();
+        const members = Array.isArray(body?.members) ? body.members : [];
+        lspdRosterCache = { at: Date.now(), data: members };
+        return members;
+    } catch (err) {
+        console.warn('[LSPD-ROSTER] VPS roster fetch failed (non-fatal):', err?.message || err);
+        return lspdRosterCache.data;
+    }
+}
+
+/**
+ * Match an OWN UCP character against the LSPD roster file: characterId first,
+ * then exact name (covers the account-id-as-characterId mismatch). The phpBB
+ * file predates characterIds — entries without one match by name only.
+ */
+function resolveLspdCharacter(raw, members) {
+    if (!raw || !Array.isArray(members) || members.length === 0) return null;
+    const id = raw.id != null ? String(raw.id) : null;
+    if (id) {
+        const hit = members.find((m) => m.characterId != null && String(m.characterId) === id);
+        if (hit) return hit;
+    }
+    const names = [
+        raw.characterName,
+        raw.name,
+        `${raw.firstname || ''} ${raw.lastname || ''}`.replace(/\s+/g, ' ').trim() || null,
+    ].filter(Boolean).map((n) => String(n).replace(/\s+/g, ' ').trim().toLowerCase());
+    if (names.length === 0) return null;
+    return members.find((m) => {
+        const memberName = String(m.name || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        return memberName && names.includes(memberName);
+    }) || null;
+}
+
+/**
  * Helper function to get permissions based on script rank or superadmin status
  */
 function getPermissionsForRank(scriptRank, isElevated = false) {
@@ -928,26 +992,40 @@ export const checkOwnCharacters = onCall({
     if (ownedIds.length > 0) {
         const membersSnapshot = await db.ref('factions/364/members').once('value');
         const allMembers = membersSnapshot.val() || {};
+        const lspdMembers = await fetchLspdRosterMembers();
         for (const id of ownedIds) {
             const raw = ownById.get(id);
             const resolved = resolveRosterCharacter(raw, allMembers);
             if (resolved) {
                 characters[id] = {
                     isMember: true,
+                    memberOf: 'phmc',
                     characterName: resolved.memberData.characterName || null,
                     rank: resolved.memberData.rank || null,
                     scriptRank: resolved.memberData.scriptRank ?? 0,
                 };
-            } else {
-                const fallbackName = raw.characterName || raw.name
-                    || `${raw.firstname || ''} ${raw.lastname || ''}`.trim() || null;
+                continue;
+            }
+            const lspd = resolveLspdCharacter(raw, lspdMembers);
+            if (lspd) {
                 characters[id] = {
                     isMember: false,
-                    characterName: fallbackName,
-                    rank: null,
-                    scriptRank: 0,
+                    memberOf: 'lspd',
+                    characterName: lspd.name || null,
+                    rank: lspd.rank || null,
+                    scriptRank: lspd.scriptRank ?? 0,
                 };
+                continue;
             }
+            const fallbackName = raw.characterName || raw.name
+                || `${raw.firstname || ''} ${raw.lastname || ''}`.trim() || null;
+            characters[id] = {
+                isMember: false,
+                memberOf: null,
+                characterName: fallbackName,
+                rank: null,
+                scriptRank: 0,
+            };
         }
     }
 
@@ -1064,6 +1142,18 @@ export const finalizeCharacterSelection = onCall({
         scriptRank: resolved.memberData.scriptRank
     } : null;
 
+    // LSPD pick: display-only credentials for the picker + session. Never
+    // enters the token claims — author-scoped RTDB rules must keep seeing a
+    // non-member (characterName stays null above).
+    const lspdMembers = memberData ? null : await fetchLspdRosterMembers();
+    const lspdHit = memberData ? null : resolveLspdCharacter(pickedRaw, lspdMembers);
+    const lspdData = lspdHit ? {
+        characterId: lspdHit.characterId != null ? String(lspdHit.characterId) : pickedId,
+        characterName: lspdHit.name || null,
+        rank: lspdHit.rank || null,
+        scriptRank: lspdHit.scriptRank ?? 0,
+    } : null;
+
     // All of the account's PHMC characters (for the in-app character switcher).
     const factionMembers = [];
     for (const entry of characterArray) {
@@ -1106,12 +1196,13 @@ export const finalizeCharacterSelection = onCall({
         throw new functions.https.HttpsError('internal', 'Could not start your session — please try again.');
     }
 
-    console.log(`[finalizeCharacterSelection] ${finalUser.username} picked ${pickedId} (member=${isMember}, elevated=${isElevated})`);
+    console.log(`[finalizeCharacterSelection] ${finalUser.username} picked ${pickedId} (member=${isMember}, lspd=${!!lspdData}, elevated=${isElevated})`);
 
     return {
         success: true,
         firebaseCustomToken,
         character: memberData,
+        lspd: lspdData,
         isFactionMember: isMember,
         permissions: additionalClaims.permissions,
         accessLevel: additionalClaims.accessLevel,

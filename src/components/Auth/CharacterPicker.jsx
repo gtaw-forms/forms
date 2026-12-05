@@ -161,6 +161,9 @@ const CharacterPicker = () => {
                 loginRole: res.loginRole || (res.isFactionMember ? 'employee' : 'non-employee'),
                 isFactionMember: res.isFactionMember,
                 faction: res.character || null,
+                // LSPD credentials are display-only (limited shell stays
+                // limited — this never enters the token claims).
+                lspd: res.lspd || null,
                 permissions: res.permissions || [],
                 accessLevel: res.accessLevel || 'none',
                 allFactionCharacters: res.allFactionCharacters || [],
@@ -183,11 +186,9 @@ const CharacterPicker = () => {
 
     const renderRow = (c, showLastSeen) => {
         const badge = badges[c.id];
-        const member = badge?.isMember === true;
+        const memberOf = badge?.memberOf || (badge?.isMember === true ? 'phmc' : null);
         const busy = pickingId === c.id;
-        const sub = badge
-            ? (member ? `${c.id} · ${badge.rank || 'PHMC Staff'}` : `Character #${c.id}`)
-            : `Character #${c.id}`;
+        const sub = badge?.rank ? `${c.id} · ${badge.rank}` : `Character #${c.id}`;
         return (
             <button
                 key={c.id}
@@ -199,16 +200,17 @@ const CharacterPicker = () => {
                 <span style={styles.rowText}>
                     <span style={styles.rowName}>
                         {badge?.characterName || c.name}
-                        {member && <span style={styles.acBadge}>AC</span>}
                     </span>
                     <span style={styles.rowSub}>{sub}</span>
                     {showLastSeen && last?.at && <span style={styles.rowSub}>{formatLastSeen(last.at)}</span>}
                 </span>
                 {busy
                     ? <span style={styles.rowArrow}>…</span>
-                    : (member
+                    : (memberOf === 'phmc'
                         ? <span style={styles.factionPill}>Faction</span>
-                        : <span style={styles.limitedPill}>Limited</span>)}
+                        : memberOf === 'lspd'
+                            ? <span style={styles.lspdPill}>LSPD</span>
+                            : <span style={styles.limitedPill}>Limited</span>)}
             </button>
         );
     };
@@ -263,16 +265,16 @@ const styles = {
         justifyContent: 'center', fontWeight: 800, fontSize: 14,
     },
     rowText: { display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 0 },
-    rowName: { fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 },
-    acBadge: {
-        fontSize: 10, fontWeight: 800, color: '#e879f9',
-        border: '1px solid #e879f9', borderRadius: 4, padding: '1px 5px',
-    },
+    rowName: { fontWeight: 700, fontSize: 15 },
     rowSub: { color: '#94a3b8', fontSize: 12.5 },
     rowArrow: { color: '#64748b', fontSize: 18 },
     factionPill: {
         fontSize: 11, fontWeight: 700, color: '#7ee2ae',
         border: '1px solid #1f9d63', borderRadius: 999, padding: '3px 10px', flex: 'none',
+    },
+    lspdPill: {
+        fontSize: 11, fontWeight: 700, color: '#9ec5ff',
+        border: '1px solid #2f81f7', borderRadius: 999, padding: '3px 10px', flex: 'none',
     },
     limitedPill: {
         fontSize: 11, fontWeight: 700, color: '#94a3b8',
