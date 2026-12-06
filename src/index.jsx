@@ -31,6 +31,23 @@ import { checkIndexedDBAvailability, clearSiteData } from './utils/idbCache';
 // HTML for the deleted bundle -> MIME error) would sit on a blank page.
 window.__PHMC_BOOTED = true;
 loadMark('bundle-evaluated');
+
+// Stale-deploy lazy-chunk recovery: every deploy deletes old hashed chunks,
+// so a tab running the previous build can fail background preloads ("Unable
+// to preload ..." -> Discord-logged console error, no UI). Vite fires
+// vite:preloadError for exactly this — surface the same reload banner as the
+// boot watchdog (click-to-reload only, never automatic, so an offline client
+// can't reload-loop). Single-shot per page load.
+window.addEventListener('vite:preloadError', () => {
+  try {
+    if (document.getElementById('phmc-boot-watch')) return;
+    const d = document.createElement('div');
+    d.id = 'phmc-boot-watch';
+    d.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#0f1419;color:#e8edf2;display:flex;align-items:center;justify-content:center;font-family:sans-serif;text-align:center;padding:24px';
+    d.innerHTML = '<div><h2 style="margin:0 0 8px">A new version was published</h2><p style="opacity:.7">This tab is running an older build and a file it needs is gone.</p><button onclick="location.reload()" style="background:#1f9d63;color:#fff;border:0;border-radius:8px;padding:10px 22px;font-weight:700;cursor:pointer;font-size:15px">Reload now</button></div>';
+    document.body.appendChild(d);
+  } catch { /* banner is best-effort; the console error already reported it */ }
+});
 const navigationHistory = [];
 window.navigationHistory = navigationHistory; // Expose for error reporting
 const recordNavigation = (url, type = 'push') => {
