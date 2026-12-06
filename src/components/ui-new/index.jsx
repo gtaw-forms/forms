@@ -1790,9 +1790,10 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                     </button>
                   </div>
                 )}
+                <div ref={charSwitchRef}>
                 <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
                         {canSwapCharacters && (
-                          <div ref={charSwitchRef} style={{ position: 'relative', flex: 1 }}>
+                          <div style={{ flex: 1 }}>
                             <button className="btn btn-ghost" style={{ width: '100%', justifyContent: 'center', fontSize: 12 }}
                               onClick={() => {
                                 if (!charSwitchLogged.current) {
@@ -1805,60 +1806,69 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                               }}>
                               <i className="fas fa-exchange-alt me-1" /> Switch
                             </button>
-                            {showCharSwitch && (
-                              <div style={{
-                                position: 'absolute', bottom: '100%', left: 0, right: 0, marginBottom: 6,
-                                background: 'var(--bg-elevated)', border: '1px solid var(--border-accent)',
-                                borderRadius: 10, boxShadow: '0 12px 40px rgba(0,0,0,0.5)', overflow: 'hidden',
-                                zIndex: 100,
-                              }}>
-                                <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--border)', fontSize: 10.5, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                                  Switch Character
-                                </div>
-                                {swappableCharacters.map(c => {
-                                  const isActive = String(c.id) === String(factionData?.characterId || factionData?.id);
-                                  return (
-                                    <div key={c.id}
-                                      onClick={() => { swapCharacter(c); setShowCharSwitch(false); }}
-                                      style={{
-                                        padding: '10px 12px', cursor: 'pointer',
-                                        display: 'flex', alignItems: 'center', gap: 10,
-                                        background: isActive ? 'var(--teal-dim)' : 'transparent',
-                                        borderBottom: '1px solid var(--border)',
-                                        transition: 'background 0.15s',
-                                      }}
-                                      onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-surface)'}
-                                      onMouseLeave={e => e.currentTarget.style.background = isActive ? 'var(--teal-dim)' : 'transparent'}
-                                    >
-                                      <div style={{
-                                        width: 28, height: 28, borderRadius: '50%',
-                                        background: c.isFactionMember ? 'var(--teal-dim)' : 'var(--bg-surface)',
-                                        color: c.isFactionMember ? 'var(--teal)' : 'var(--text-muted)',
-                                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                        fontSize: 12, fontWeight: 600, flexShrink: 0,
-                                      }}>
-                                        {c.characterName?.charAt(0) || '?'}
-                                      </div>
-                                      <div style={{ flex: 1, minWidth: 0 }}>
-                                        <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                          {c.characterName}
-                                          {isActive && <span style={{ color: 'var(--teal)', marginLeft: 6 }}>✓</span>}
-                                        </div>
-                                        <div style={{ fontSize: 10.5, color: c.isFactionMember ? 'var(--teal)' : 'var(--text-faint)', marginTop: 2 }}>
-                                          {c.isFactionMember ? (c.rank || 'PHMC Staff') : 'Non Employee'}
-                                        </div>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
                           </div>
                         )}
                         <button className="btn btn-ghost" style={{ flex: canSwapCharacters ? 1 : undefined, width: canSwapCharacters ? undefined : '100%', justifyContent: 'center', fontSize: 12 }}
                           onClick={() => { logout().finally(() => window.location.reload()); }}>
                           <i className="fas fa-sign-out-alt me-1" /> Sign Out
                         </button>
+                      </div>
+                      {canSwapCharacters && showCharSwitch && (
+                        <div style={{
+                          marginTop: 8, background: 'var(--bg-elevated)', border: '1px solid var(--border-accent)',
+                          borderRadius: 10, boxShadow: '0 12px 40px rgba(0,0,0,0.5)', overflow: 'hidden',
+                        }}>
+                          <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--border)', fontSize: 10.5, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                            Switch Character
+                          </div>
+                          {swappableCharacters.map(c => {
+                            const isActive = String(c.id) === String(factionData?.characterId || factionData?.id);
+                            const aff = (!c.isFactionMember && user?.affiliation && String(user.affiliation.characterId) === String(c.id)) ? user.affiliation : null;
+                            const rowRank = c.rank || aff?.rank || null;
+                            const rowDept = aff?.dept ? String(aff.dept).toUpperCase() : null;
+                            const rowSub = rowRank ? `${c.id} · ${rowRank}` : `Character #${c.id}`;
+                            const initials = String(c.characterName || '?').trim().split(/\s+/).map((w) => w[0]).filter(Boolean).slice(0, 2).join('').toUpperCase() || '?';
+                            return (
+                              <div key={c.id}
+                                onClick={() => { swapCharacter(c); setShowCharSwitch(false); }}
+                                style={{
+                                  padding: '10px 12px', cursor: 'pointer',
+                                  display: 'flex', alignItems: 'center', gap: 10,
+                                  background: isActive ? 'var(--teal-dim)' : 'transparent',
+                                  borderBottom: '1px solid var(--border)',
+                                  transition: 'background 0.15s',
+                                }}
+                                onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-surface)'}
+                                onMouseLeave={e => e.currentTarget.style.background = isActive ? 'var(--teal-dim)' : 'transparent'}
+                              >
+                                <div style={{
+                                  width: 28, height: 28, borderRadius: '50%',
+                                  background: c.isFactionMember ? 'var(--teal-dim)' : 'var(--bg-surface)',
+                                  color: c.isFactionMember ? 'var(--teal)' : 'var(--text-muted)',
+                                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                  fontSize: 12, fontWeight: 600, flexShrink: 0,
+                                }}>
+                                  {initials}
+                                </div>
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                  <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                    {c.characterName}
+                                    {isActive && <span style={{ color: 'var(--teal)', marginLeft: 6 }}>✓</span>}
+                                  </div>
+                                  <div style={{ fontSize: 10.5, color: c.isFactionMember ? 'var(--teal)' : 'var(--text-faint)', marginTop: 2 }}>
+                                    {rowSub}
+                                  </div>
+                                </div>
+                                {c.isFactionMember
+                                  ? <span style={{ fontSize: 11, fontWeight: 700, color: '#7ee2ae', border: '1px solid var(--teal)', borderRadius: 999, padding: '2px 10px', flexShrink: 0 }}>Faction</span>
+                                  : rowDept
+                                    ? <span style={{ fontSize: 11, fontWeight: 700, color: '#9ec5ff', border: '1px solid #2f81f7', borderRadius: 999, padding: '2px 10px', flexShrink: 0 }}>{rowDept}</span>
+                                    : <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', border: '1px solid var(--border)', borderRadius: 999, padding: '2px 10px', flexShrink: 0 }}>Limited</span>}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                       </div>
                       <button className="btn btn-ghost" style={{ width: '100%', justifyContent: 'center', fontSize: 12, marginTop: 8 }}
                         onClick={() => setShowConsentPrefs(true)} title="Auto-Deploy Preferences">
