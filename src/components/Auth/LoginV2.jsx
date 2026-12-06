@@ -18,8 +18,8 @@ const LoginV2 = () => {
         <div style={styles.page}>
             <div style={styles.card}>
                 <img src={gtawLogo} alt="GTA World" style={{ height: 84, marginBottom: 16 }} />
-                <h2 style={styles.title}>Department Records Database</h2>
-                <p style={styles.subtitle}>Sign in to access the records system</p>
+                <h2 style={styles.title}>PHMC Forms | Tool Utility</h2>
+                <p style={styles.subtitle}>Sign in to access PHMC Forms, paperwork and morgue records</p>
                 {error && <p style={styles.error}>{error}</p>}
                 <GtaWorldLoginButton
                     returnPath="#/pick-character"
