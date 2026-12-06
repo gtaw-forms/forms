@@ -1,4 +1,5 @@
 import React, { createContext, useState, useEffect, useContext, useCallback, useRef, useMemo } from 'react';
+import { useAuth } from './AuthContext.jsx';
 import { database, auth } from '../firebase';
 import { ref, get, onValue } from 'firebase/database';
 import { useNotification } from './NotificationContext.jsx';
@@ -944,6 +945,30 @@ export const DataProvider = ({ children }) => {
             }
             prevAuthRef.current = isAuthenticated;
         }, [isAuthenticated, loadData, setupFirebaseListeners]);
+
+        // Firebase-readiness retry (new-login full-page boot race): the GTA flag
+        // is localStorage-backed (sync, true at mount) while Firebase Auth
+        // restores from IndexedDB async — so the initial RTDB reads fail closed
+        // with permission-denied and the forms list stays empty until a manual
+        // reload. When Firebase is ready but we still have no forms, force
+        // exactly one refresh. Never fires signed-out or while still loading.
+        const { user: firebaseUser, isLoading: firebaseAuthLoading } = useAuth();
+        const firebaseReadyRetriedRef = useRef(false);
+        useEffect(() => {
+            if (firebaseAuthLoading) return;
+            if (!firebaseUser || !isAuthenticated) return;
+            if (firebaseReadyRetriedRef.current) return;
+            if (!dataLoaded || formsData.length > 0) return;
+            firebaseReadyRetriedRef.current = true;
+            console.log('[DataContext] Firebase ready but forms empty — refreshing once...');
+            setHasFirebaseError(false);
+            dataInitializedRef.current = false;
+            setDataLoaded(false);
+            setIsLoadingData(true);
+            loadData(true).then(() => {
+                setupFirebaseListeners();
+            });
+        }, [firebaseAuthLoading, firebaseUser, isAuthenticated, dataLoaded, formsData, loadData, setupFirebaseListeners]);
 
         const factionListData = useMemo(() => {
             // Single enriched roster for PHMC (faction 364). Roster records store
