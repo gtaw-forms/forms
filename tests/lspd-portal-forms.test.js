@@ -21,6 +21,8 @@ import {
   buildMedicalExaminerPayload,
   buildMassFatalityPayload,
   detectReceipt,
+  isImgurUrl,
+  formatPortalErrors,
   applyPortalFieldLimit,
   normalizePortalText,
   isMassFatalityFormId,
@@ -395,6 +397,34 @@ describe('lspdPortalForms time parsing', () => {
     expect(isMassFatalityFormId('mass-ftality-test')).toBe(true);
     expect(isMassFatalityFormId('coroner-report')).toBe(false);
     expect(isMassFatalityFormId(undefined)).toBe(false);
+  });
+});
+
+describe('lspdPortalForms - Imgur detection + portal error text', () => {
+  it('flags every Imgur host and nothing else', () => {
+    expect(isImgurUrl('https://i.imgur.com/umarsBv.png')).toBe(true);
+    expect(isImgurUrl('https://imgur.com/umarsBv.png')).toBe(true);
+    expect(isImgurUrl('https://m.imgur.com/abc123.jpg')).toBe(true);
+    expect(isImgurUrl('https://imglink.cc/cdn/PyWolmb7XM.png')).toBe(false);
+    expect(isImgurUrl('https://i.ibb.co/abc/photo.png')).toBe(false);
+    expect(isImgurUrl('https://notimgur.com.example/x.png')).toBe(false);
+    expect(isImgurUrl('not a url')).toBe(false);
+    expect(isImgurUrl('')).toBe(false);
+  });
+
+  it('joins the portal field errors and caps the message', () => {
+    expect(formatPortalErrors({
+      alerts: [
+        'Some fields need attention: Morgue screenshots',
+        "Morgue screenshots — Imgur links aren't allowed. Upload the image to imgbb.com and paste its direct link (ending .png or .jpg).",
+        'Some fields need attention: Morgue screenshots',
+      ],
+    })).toBe(
+      "Some fields need attention: Morgue screenshots | Morgue screenshots — Imgur links aren't allowed. Upload the image to imgbb.com and paste its direct link (ending .png or .jpg).",
+    );
+    expect(formatPortalErrors({ alerts: [] })).toBe('');
+    expect(formatPortalErrors({})).toBe('');
+    expect(formatPortalErrors({ alerts: ['x'.repeat(400)] }).length).toBe(300);
   });
 });
 
