@@ -11,8 +11,9 @@
 ## Hard rule — bot deploys are whole-tree, never single-file (2026-09-30)
 
 - **Deploy the bot with `npm run bot:check` then `npm run bot:deploy`** (whole `discord-bot/` tree, md5-verified). Do **not** `scp` individual files. The VPS is a mirror, not a partial copy — single-file copies are what let the repo and VPS drift apart (2026-09-26 → 2026-09-30) and cost autopsy request 10308 its acknowledgement. (One exception: `.env` secrets, which the tool deliberately excludes.)
-- **The repo is the source of truth.** Never edit the VPS in place; if forced, port the change back the same day and tick `discord-bot/OPENCHAMBER-VPS-EDITS.md`.
-- **`bot:deploy` refuses** a dirty `discord-bot/` tree and unresolved named imports (`tools/check-bot-imports.mjs`). A first deploy after a drift period is a reconciliation — review `bot:check` output before syncing. Full detail in `CLAUDE.md` → "Bot Deployment".
+- **`discord-bot/` has its own git repository** (`discord-bot/.git`; the main repo ignores the whole tree by design). It is the bot's source of truth and rollback path. Never edit the VPS in place; if forced, port the change back the same day and tick `discord-bot/OPENCHAMBER-VPS-EDITS.md`.
+- **Commit before deploying.** `npm run bot:deploy` refuses a dirty bot tree (override only with `--allow-dirty`, which ships an unrecoverable tree) and unresolved named imports (`tools/check-bot-imports.mjs`). Every deploy pushes the bot repo to the VPS bare repo `/opt/phmc-bot/discord-bot-staging` (`main` + the exact shipped `deployed` ref) before mirroring, so history survives the workstation.
+- **Rollback is git, not tar.** `git -C discord-bot log --oneline`, then `git -C discord-bot checkout <sha>` + `npm run bot:deploy` (or `git revert <sha>` to keep `main` linear). The deploy tool's tar backups stay as a last-resort safety net. A first deploy after a drift period is a reconciliation — review `bot:check` output before syncing. Full detail in `CLAUDE.md` → "Bot Deployment".
 
 ## Plans & planning docs
 

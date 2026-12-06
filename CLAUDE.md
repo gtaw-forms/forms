@@ -20,40 +20,53 @@
 
 ## Bot Deployment (discord-bot/ → VPS)
 
-> `discord-bot/` is gitignored (local working tree + VPS only, never GitHub —
-> untracked 2026-12-05). Deploys read the working tree, so `bot:check` /
-> `bot:deploy` work exactly as below; `tests/` still imports bot services
-> locally, but a fresh clone cannot run those tests. Revert bot changes via
-> the VPS backup the deploy tool takes, not via git.
+> `discord-bot/` is ignored by the main repository (untracked 2026-12-05) but
+> has **its own git repository** at `discord-bot/.git` — that repo, not GitHub,
+> is the bot's history and rollback path. Every deploy pushes it to the VPS
+> bare repo `/opt/phmc-bot/discord-bot-staging` before mirroring. `tests/` still
+> imports bot services locally, but a fresh clone of the main repo has no bot
+> tree and cannot run those tests.
 
 **The only supported way to deploy the bot:**
 
 ```bash
-npm run bot:check     # READ-ONLY parity report: what differs / is missing on the VPS
-npm run bot:deploy    # mirror the whole discord-bot/ tree + verify + restart
+git -C discord-bot add -A
+git -C discord-bot commit -m "Fix(bot): ..."     # history is the rollback path
+npm run bot:check                                 # READ-ONLY parity report
+npm run bot:deploy                                # push history + mirror + verify + restart
 ```
 
 `npm run bot:deploy` (`node tools/deploy-bot.mjs --deploy`) does, in order:
 
 1. Runs `tools/check-bot-imports.mjs` — refuses to deploy if any named import across the bot does not resolve (prevents the 2026-09-26 class of bug where a committed call site's implementation was never committed).
-2. Mirrors the **local working tree on this PC**, not the git index and not GitHub — uncommitted edits and brand-new untracked files ship as-is, so multiple local fixes can be deployed in one go. If `discord-bot/` is dirty it warns (and marks the revision `-dirty`); pass `--strict` to refuse a dirty tree.
-3. Tars that tree. Secrets plus `node_modules/`, `data/`, `logs/`, `debug/` are excluded by name; `changelog.md` is also excluded (the repo and VPS copies diverged — reconcile it by hand). Backs up the current VPS tree, uploads, and extracts over `/opt/phmc-bot/discord-bot/`.
+2. Refuses a **dirty** bot tree (`--allow-dirty` overrides, but ships an unrecoverable working tree and marks the revision `-dirty`), then pushes the bot repo to the VPS staging bare repo: `--force HEAD:refs/heads/deployed` (the exact shipped commit) and `HEAD:refs/heads/main` when on `main` and clean. A failed push aborts before the VPS is touched.
+3. Mirrors the **committed working tree on this PC** (not GitHub) — secrets plus `node_modules/`, `data/`, `logs/`, `debug/`, `.git`, `.gitignore`, `.gitattributes` are excluded by name; `changelog.md` is also excluded (the repo and VPS copies diverged — reconcile it by hand). Backs up the current VPS tree, uploads, and extracts over `/opt/phmc-bot/discord-bot/`.
 4. Runs `npm install` on the VPS only if `package.json` changed.
-5. Writes the deployed commit SHA (+ `-dirty` when uncommitted), a working-tree content hash, branch and timestamp to `/opt/phmc-bot/discord-bot/.deploy-revision`.
+5. Writes the bot commit SHA, branch, staging ref, working-tree content hash and timestamp to `/opt/phmc-bot/discord-bot/.deploy-revision`.
 6. Restarts `phmc-bot` (and `morgue-api` when `morgue-api.js` changed), then re-checks md5 parity and **fails loudly if the tree did not fully sync**.
+
+**Rollback** (git, not tar):
+
+```bash
+git -C discord-bot log --oneline          # or: git --git-dir=/opt/phmc-bot/discord-bot-staging log --oneline main
+git -C discord-bot revert <sha>           # preferred: keeps main linear
+# or: git -C discord-bot checkout <sha>   # detached; deploy still records the shipped ref
+npm run bot:deploy
+```
 
 **Rules for an AI assistant (anti-vagueness — do not skip):**
 
 - **"The changed files" is NOT a deploy unit.** Do not `scp` individual files, and never assume the VPS matches the repo. Always run `npm run bot:check` first, then `npm run bot:deploy`.
-- **Review drift before a reconciliation.** If `bot:check` reports many differences, the VPS may hold newer/hotfixed code for some files. Diff first (`git diff`, or pull the VPS copy of a file) so a whole-tree sync does not regress it. After one clean reconciliation, the mirror keeps them aligned.
+- **Commit bot changes before deploying.** A deploy refuses a dirty tree by default; do not reach for `--allow-dirty` to skip the history step.
+- **Review drift before a reconciliation.** If `bot:check` reports many differences, the VPS may hold newer/hotfixed code for some files. Diff first (`git -C discord-bot diff`, or pull the VPS copy of a file) so a whole-tree sync does not regress it. After one clean reconciliation, the mirror keeps them aligned.
 - **`.env` / credentials are never in the tar.** Edit those on the VPS directly; they are deliberately excluded from both deploy and parity.
-- **Assume nothing is live until `bot:deploy` has run.** Editing `discord-bot/*.js` locally changes only the repo.
+- **Assume nothing is live until `bot:deploy` has run.** Editing `discord-bot/*.js` locally changes only the bot repo.
 
 ## Deploy Matrix
 
 | Changed files | Deploy action | Who runs it |
 |---|---|---|
-| `discord-bot/**` (services, commands, components, templates, index.js) | `npm run bot:check` then `npm run bot:deploy` (whole tree) | Claude (Bash tool) or user |
+| `discord-bot/**` (services, commands, components, templates, index.js) | commit in `discord-bot/` → `npm run bot:check` → `npm run bot:deploy` (whole tree) | Claude (Bash tool) or user |
 | `discord-bot/.env` (secrets — excluded from the tool) | Edit on the VPS, then `pm2 restart phmc-bot` | Claude over SSH |
 | `src/*` (web app components, hooks) | `npm run build && node tools/deploy.js` | Claude (or user) |
 | `functions/*` (Cloud Functions code) | `firebase deploy --only functions` | Claude (try Bash tool first) |

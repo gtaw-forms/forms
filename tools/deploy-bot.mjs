@@ -19,18 +19,26 @@
  *
  * Usage:
  *   node tools/deploy-bot.mjs                    # PARITY CHECK ONLY (safe default)
- *   node tools/deploy-bot.mjs --deploy           # sync tree + verify + restart
+ *   node tools/deploy-bot.mjs --deploy           # push bot history + sync + verify + restart
  *   node tools/deploy-bot.mjs --deploy --no-restart
- *   node tools/deploy-bot.mjs --deploy --strict  # refuse if discord-bot/ is dirty
+ *   node tools/deploy-bot.mjs --deploy --allow-dirty   # ship uncommitted edits (not in history)
+ *
+ * CHANGE TRACKING: discord-bot/ has its own git repository (the main repo
+ * ignores the directory). Every --deploy pushes it to the VPS bare repo
+ * /opt/phmc-bot/discord-bot-staging first, then mirrors the working tree. A
+ * dirty bot tree is REFUSED by default — commit first, so what is live is
+ * always recoverable with a diff. `--allow-dirty` keeps the old escape hatch
+ * and stamps the marker `-dirty`.
  *
  * Mirrors the LOCAL WORKING TREE on this PC, never GitHub — pushing is unrelated
- * to deploying. Uncommitted edits are mirrored as-is (the marker records
- * `<sha>-dirty`); commit locally for a clean marker, or pass --strict to refuse.
+ * to deploying. Uncommitted edits are mirrored as-is only with --allow-dirty
+ * (the marker records `<sha>-dirty`). Commit locally for a clean marker.
  *
  * Env overrides:
  *   PHMC_VPS_HOST     (default root@88.208.243.254)
  *   PHMC_VPS_SSH_KEY  (default ~/.ssh/phmc_vps)
  *   PHMC_VPS_BOT_DIR  (default /opt/phmc-bot/discord-bot)
+ *   PHMC_VPS_BOT_STAGING (default /opt/phmc-bot/discord-bot-staging)
  */
 import { execFileSync } from 'child_process';
 import fs from 'fs';
@@ -46,16 +54,27 @@ const LOCAL_BOT = path.join(ROOT, 'discord-bot');
 const SSH_KEY = process.env.PHMC_VPS_SSH_KEY || path.join(os.homedir(), '.ssh', 'phmc_vps');
 const VPS = process.env.PHMC_VPS_HOST || 'root@88.208.243.254';
 const REMOTE_BOT = process.env.PHMC_VPS_BOT_DIR || '/opt/phmc-bot/discord-bot';
+const REMOTE_STAGING = process.env.PHMC_VPS_BOT_STAGING || '/opt/phmc-bot/discord-bot-staging';
 
 const EXCLUDE_DIRS = new Set(['node_modules', 'data', 'logs', '.git', 'debug', 'debug-testing-scripts', 'out']);
 // changelog.md is deliberately excluded: the repo and VPS copies have diverged
 // (different sections; the repo copy is also encoding-damaged) so a mirror must
 // not clobber either. Reconcile it by hand.
-const EXCLUDE_FILE_RE = /(^|\/)(\.env(\..*)?|\.browser\.env|forum-session.*\.json|[^/]*\.log|log\..+\.(txt|log)|firebase-admin-key\.json|morgue-data\.json|morgue-meta\.json|changelog\.md|\.deploy-revision)$/i;
+const EXCLUDE_FILE_RE = /(^|\/)(\.env(\..*)?|\.browser\.env|\.gitignore|\.gitattributes|forum-session.*\.json|[^/]*\.log|log\..+\.(txt|log)|firebase-admin-key\.json|morgue-data\.json|morgue-meta\.json|changelog\.md|\.deploy-revision)$/i;
 
 const DEPLOY = process.argv.includes('--deploy');
 const NO_RESTART = process.argv.includes('--no-restart');
 const STRICT = process.argv.includes('--strict');
+const ALLOW_DIRTY = process.argv.includes('--allow-dirty');
+
+// The bot's own history (separate repo; the main repo ignores discord-bot/).
+const BOT_REPO = path.join(LOCAL_BOT, '.git');
+const HAS_BOT_REPO = fs.existsSync(BOT_REPO);
+const GIT_SSH_COMMAND = `ssh -i "${String(SSH_KEY).replace(/\\/g, '/')}" -o StrictHostKeyChecking=no`;
+
+function botGit(args, opts = {}) {
+    return execFileSync('git', ['-C', LOCAL_BOT, ...args], { encoding: 'utf8', ...opts });
+}
 
 function isExcluded(rel) {
     if (rel.split('/').some(p => EXCLUDE_DIRS.has(p))) return true;
@@ -145,16 +164,57 @@ if (!DEPLOY) {
 }
 
 // ── 3. Deploy ──
-const dirty = execFileSync('git', ['status', '--porcelain', '--', 'discord-bot'], { cwd: ROOT, encoding: 'utf8' }).trim();
-const dirtyFiles = dirty ? dirty.split('\n').map(l => l.trim()).filter(Boolean) : [];
-if (dirty) {
-    if (STRICT) {
-        console.error('\n[bot-parity] ABORT (--strict) — discord-bot/ has uncommitted changes:');
-        console.error(dirty);
+let dirty = '';
+let dirtyFiles = [];
+if (HAS_BOT_REPO) {
+    dirty = botGit(['status', '--porcelain']).trim();
+    dirtyFiles = dirty ? dirty.split('\n').map((l) => l.trim()).filter(Boolean) : [];
+    if (dirty) {
+        if (!ALLOW_DIRTY) {
+            console.error('\n[bot-parity] ABORT — discord-bot/ has uncommitted changes:');
+            for (const f of dirtyFiles) console.error('    ' + f);
+            console.error('Commit them in discord-bot/ first (history is the rollback path), or pass --allow-dirty to ship an unrecoverable working tree.');
+            process.exit(1);
+        }
+        console.warn(`\n[bot-parity] [WARN] --allow-dirty: ${dirtyFiles.length} uncommitted bot change(s) will ship but are NOT in history.`);
+        for (const f of dirtyFiles) console.warn('    ' + f);
+    }
+
+    // Push the bot's history to the VPS bare repo BEFORE touching the live
+    // tree. If the push fails, abort with the VPS untouched.
+    console.log(`\n[bot-parity] Pushing bot history to ${VPS}:${REMOTE_STAGING}...`);
+    try {
+        botGit(['push', '--force', 'staging', 'HEAD:refs/heads/deployed'], {
+            env: { ...process.env, GIT_SSH_COMMAND },
+            stdio: 'inherit',
+        });
+        const headBranch = botGit(['rev-parse', '--abbrev-ref', 'HEAD']).trim();
+        if (headBranch === 'main' && !dirty) {
+            try {
+                botGit(['push', 'staging', 'HEAD:refs/heads/main'], {
+                    env: { ...process.env, GIT_SSH_COMMAND },
+                    stdio: 'inherit',
+                });
+            } catch {
+                console.warn('[bot-parity] [WARN] main ref not fast-forward on staging; the deployed ref still records this build.');
+            }
+        }
+    } catch {
+        console.error('\n[bot-parity] ABORT — could not push bot history to the VPS staging repo. Nothing was mirrored.');
         process.exit(1);
     }
-    console.warn(`\n[bot-parity] [WARN] discord-bot/ has ${dirtyFiles.length} uncommitted change(s) — mirroring the WORKING TREE (this PC state), not the last commit. Pass --strict to refuse.`);
-    for (const f of dirtyFiles) console.warn('    ' + f);
+} else {
+    const legacyDirty = execFileSync('git', ['status', '--porcelain', '--', 'discord-bot'], { cwd: ROOT, encoding: 'utf8' }).trim();
+    if (legacyDirty) {
+        dirty = legacyDirty;
+        dirtyFiles = legacyDirty.split('\n').map((l) => l.trim()).filter(Boolean);
+        if (STRICT) {
+            console.error('\n[bot-parity] ABORT (--strict) — discord-bot/ has uncommitted changes:');
+            console.error(legacyDirty);
+            process.exit(1);
+        }
+        console.warn(`\n[bot-parity] [WARN] no bot repo at ${BOT_REPO}; mirroring ${dirtyFiles.length} uncommitted change(s) from the working tree.`);
+    }
 }
 
 const listFile = path.join(os.tmpdir(), `phmc-bot-files-${Date.now()}.txt`);
@@ -178,13 +238,19 @@ if (remoteBefore.get('package.json') && remoteBefore.get('package.json') !== loc
     execFileSync('ssh', ['-i', SSH_KEY, VPS, `cd ${REMOTE_BOT} && npm install --omit=dev 2>&1 | tail -5`], { stdio: 'inherit' });
 }
 
-// ── 5. Deploy marker (git SHA + working-tree fingerprint of what is live) ──
-const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
-const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
+// ── 5. Deploy marker (bot commit + working-tree fingerprint of what is live) ──
+const sha = HAS_BOT_REPO
+    ? botGit(['rev-parse', 'HEAD']).trim()
+    : execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
+const branch = HAS_BOT_REPO
+    ? botGit(['rev-parse', '--abbrev-ref', 'HEAD']).trim()
+    : execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
 const treeHash = md5([...local.entries()].map(([k, v]) => k + ':' + v).join('\n'));
 const marker = JSON.stringify({
     sha: dirty ? sha + '-dirty' : sha,
     branch,
+    gitRepo: HAS_BOT_REPO ? 'discord-bot' : 'phmc-forms',
+    staging: HAS_BOT_REPO ? 'deployed' : null,
     dirty: !!dirty,
     treeHash,
     deployedAt: new Date().toISOString(),
