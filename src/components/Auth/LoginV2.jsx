@@ -33,10 +33,12 @@ const LoginV2 = () => {
                 </GtaWorldLoginButton>
                 <p style={styles.hint}>You will be redirected to the GTA World UCP to authenticate.</p>
                 <p style={styles.disclaimer}>
-                    This is a GTAW (EN) Faction Utility, hosted by Fr0styDev and not directly
-                    by GTA World Management. Privacy Policy: We do not log any user data, IPs
-                    or personal information. We only collect error logs, such as browser
-                    crashes, user errors and basic metrics.
+                    This is a GTAW (EN) Pillbox Hill Medical Center Faction Utility,
+                    hosted by Fr0styDev and not directly by GTA World Management.
+                    Privacy Policy: We only log data that&rsquo;s necessary to operate
+                    the forms and tools &mdash; such as your username and characters
+                    when you sign in, the reports you file, and error/crash logs.
+                    We do not share, sell or misuse your data.
                 </p>
             </div>
         </div>
