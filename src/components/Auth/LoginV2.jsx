@@ -32,6 +32,12 @@ const LoginV2 = () => {
                     Login with GTA World
                 </GtaWorldLoginButton>
                 <p style={styles.hint}>You will be redirected to the GTA World UCP to authenticate.</p>
+                <p style={styles.disclaimer}>
+                    This is a GTAW (EN) Faction Utility, hosted by Fr0styDev and not directly
+                    by GTA World Management. Privacy Policy: We do not log any user data, IPs
+                    or personal information. We only collect error logs, such as browser
+                    crashes, user errors and basic metrics.
+                </p>
             </div>
         </div>
     );
@@ -55,6 +61,7 @@ const styles = {
         background: '#eab308', border: 'none', borderRadius: 999, cursor: 'pointer',
     },
     hint: { color: '#64748b', fontSize: 12, margin: '16px 0 0' },
+    disclaimer: { color: '#64748b', fontSize: 11, lineHeight: 1.5, margin: '12px 0 0', opacity: 0.85 },
     error: { color: '#f87171', fontSize: 13 },
 };
 
