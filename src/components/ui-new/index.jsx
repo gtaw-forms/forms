@@ -211,7 +211,6 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
   // ── Dev auth override ──
   const isAuthenticated = realIsAuthenticated;
   const isPhmcMember = realIsPhmcMember;
-  const accessLevel = realAccessLevel;
   const user = realUser;
   const isLocalhostDev = window.location.hostname === 'localhost';
   const isMedicalExaminer = isLocalhostDev || (factionData?.rank || '').toLowerCase().includes('medical examiner');
@@ -1767,13 +1766,6 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                           <span style={{ fontWeight: 600, textAlign: 'right' }}>{String(user.affiliation.dept).toUpperCase()}</span>
                         </div>
                       )}
-                      <div className="field">
-                        <label>Access Level</label>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', overflow: 'hidden' }}>
-                          <span className="status-badge reviewed" style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>{accessLevel || 'member'}</span>
-                          {isPhmcMember && <span className="status-badge reviewed" style={{ flexShrink: 0 }}>PHMC Member</span>}
-                        </div>
-                      </div>
                       {/* Switch / Sign Out row */}
                 {editingDeployedReport && (
                   <div style={{
