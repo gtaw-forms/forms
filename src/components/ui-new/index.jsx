@@ -1345,6 +1345,17 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
     return { ...selectedForm, fields };
   }, [selectedForm]);
   const displayName = characterName || user?.username || 'Guest';
+  // Rebuilt profile header (login-v2 cutover): affiliation-aware. Membership
+  // pill + rank subline derive from PHMC faction data first, then the picked
+  // character's stored affiliation (LSPD/LSSD/…), else Limited.
+  const profileAffiliation = !isPhmcMember ? user?.affiliation : null;
+  const profileRank = cleanRankText(factionData?.rank) || profileAffiliation?.rank || null;
+  const profileDept = profileAffiliation?.dept ? String(profileAffiliation.dept).toUpperCase() : null;
+  const profileSubline = profileRank
+    ? (profileDept ? `${profileRank} · ${profileDept}` : profileRank)
+    : (isAuthenticated ? (isPhmcMember ? 'PHMC Staff' : 'Non Employee') : 'Not signed in');
+  const profileInitials = String(characterName || user?.username || '?').trim().split(/\s+/)
+    .map((w) => w[0]).filter(Boolean).slice(0, 2).join('').toUpperCase() || '?';
 
   return (
     <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
@@ -1693,18 +1704,26 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
 
               {activeMiscTab === 'profile' && (
                 <div className="panel-section active">
-                  <div className="id-badge">
-                    <div className="id-avatar" style={{
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+                    <div style={{
+                      width: 44, height: 44, borderRadius: '50%', flexShrink: 0,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      fontSize: 15, fontWeight: 800,
                       background: isAuthenticated && isPhmcMember ? 'var(--teal-dim)' : 'var(--bg-surface)',
                       color: isAuthenticated && isPhmcMember ? 'var(--teal)' : 'var(--text-faint)',
                       border: isAuthenticated && isPhmcMember ? '1px solid var(--teal)' : '1px solid var(--border-accent)',
                     }}>
-                      <i className={`fas ${isAuthenticated && isPhmcMember ? 'fa-user-md' : isAuthenticated ? 'fa-user' : 'fa-user-md'}`} />
+                      {profileInitials}
                     </div>
-                    <div>
-                      <div className="id-name">{displayName}</div>
-                      <div className="id-role">{isAuthenticated ? (cleanRankText(factionData?.rank) || (isPhmcMember ? 'PHMC Staff' : 'Non Employee')) : 'Not signed in'}</div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: 15, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{displayName}</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{profileSubline}</div>
                     </div>
+                    {isAuthenticated && (isPhmcMember
+                      ? <span className="status-badge reviewed" style={{ flexShrink: 0 }}>Faction</span>
+                      : profileDept
+                        ? <span className="status-badge reviewed" style={{ flexShrink: 0 }}>{profileDept}</span>
+                        : <span className="status-badge" style={{ flexShrink: 0 }}>Limited</span>)}
                   </div>
                   {isAuthenticated && (
                     <>
@@ -1730,6 +1749,12 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                         <span style={{ color: 'var(--text-faint)', flexShrink: 0 }}>{isPhmcMember ? 'Employee Name' : 'User'}</span>
                         <span style={{ fontWeight: 600, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis' }}>{characterName || user?.username || 'Unknown'}</span>
                       </div>
+                      {!isPhmcMember && profileDept && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, padding: '7px 0', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
+                          <span style={{ color: 'var(--text-faint)', flexShrink: 0 }}>Department</span>
+                          <span style={{ fontWeight: 600, textAlign: 'right' }}>{profileDept}</span>
+                        </div>
+                      )}
                       {credentialsLoading && (
                         <div className="field">
                           <label>Status</label>
@@ -1746,24 +1771,6 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                             <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
                             Fetching credentials...
                           </div>
-                        </div>
-                      )}
-                      {factionData?.rank && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, padding: '7px 0', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
-                          <span style={{ color: 'var(--text-faint)', flexShrink: 0 }}>Rank</span>
-                          <span style={{ fontWeight: 600, textAlign: 'right' }}>{cleanRankText(factionData.rank)}</span>
-                        </div>
-                      )}
-                      {!isPhmcMember && user?.affiliation?.rank && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, padding: '7px 0', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
-                          <span style={{ color: 'var(--text-faint)', flexShrink: 0 }}>Rank</span>
-                          <span style={{ fontWeight: 600, textAlign: 'right' }}>{user.affiliation.rank}</span>
-                        </div>
-                      )}
-                      {!isPhmcMember && user?.affiliation?.dept && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, padding: '7px 0', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
-                          <span style={{ color: 'var(--text-faint)', flexShrink: 0 }}>Department</span>
-                          <span style={{ fontWeight: 600, textAlign: 'right' }}>{String(user.affiliation.dept).toUpperCase()}</span>
                         </div>
                       )}
                       {/* Switch / Sign Out row */}

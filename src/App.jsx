@@ -10,11 +10,21 @@ import { ref, onValue, onDisconnect, set, serverTimestamp, get, remove } from 'f
 
 import ProtectedRoute from './components/Auth/ProtectedRoute.jsx';
 import Admin from './components/Admin/Admin.jsx';
+import useGtaWorldAuth from './hooks/useGtaWorldAuth';
+// Login-v2 cutover: '/' renders the login screen when signed out, the app
+// when signed in. Other deep links keep their routes (LoadCaseRoute gates
+// itself with LoginSplash; /morgue + /leo render the app as before).
 // Lazy (not static): LoadCaseRoute statically imports ui-new/index.jsx, which
 // App otherwise loads lazily — a static import here merges it into the entry
 // chunk and reorders module evaluation (TDZ crash at boot). Keep the boundary.
 const LoadCaseRoute = lazy(() => import('./components/ui-new/LoadCaseRoute.jsx'));
 import SplashGate, { AppLoadingScreen } from './components/ui-new/SplashGate.jsx';
+
+const IndexEntry = () => {
+    const { isAuthenticated, isLoading } = useGtaWorldAuth();
+    if (isLoading) return <AppLoadingScreen />;
+    return isAuthenticated ? <NewUIPrototype /> : <LoginV2 />;
+};
 
 function SessionExpiredBanner() {
     const { sessionExpired, dismissSessionExpiry, logout } = useAuth();
@@ -279,7 +289,7 @@ function App() {
                     <Router>
                         <Suspense fallback={<AppLoadingScreen />}>
                             <Routes>
-                                <Route path="/" element={<NewUIPrototype />} />
+                                <Route path="/" element={<IndexEntry />} />
                                 <Route path="/login" element={<Navigate to="/login-v2" replace />} />
                                 <Route path="/login-v2" element={<LoginV2 />} />
                                 <Route path="/pick-character" element={<CharacterPicker />} />
