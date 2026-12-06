@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import GtaWorldLoginButton from './GtaWorldLoginButton';
+import gtawLogo from '../../assets/gtaw-logo.png';
 
 /**
  * LoginV2 — the login entry screen (the legacy /login page was removed
@@ -16,6 +17,7 @@ const LoginV2 = () => {
     return (
         <div style={styles.page}>
             <div style={styles.card}>
+                <img src={gtawLogo} alt="GTA World" style={{ height: 84, marginBottom: 16 }} />
                 <h2 style={styles.title}>Department Records Database</h2>
                 <p style={styles.subtitle}>Sign in to access the records system</p>
                 {error && <p style={styles.error}>{error}</p>}

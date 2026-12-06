@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { signInWithCustomToken } from 'firebase/auth';
 import { auth } from '../../firebase';
 import useGtaWorldAuth from '../../hooks/useGtaWorldAuth';
+import gtawLogo from '../../assets/gtaw-logo.png';
 import {
     getCurrentUser,
     getAccessToken,
@@ -230,6 +231,9 @@ const CharacterPicker = () => {
     return (
         <div style={styles.page}>
             <div style={styles.card}>
+                <div style={{ textAlign: 'center', marginBottom: 4 }}>
+                    <img src={gtawLogo} alt="GTA World" style={{ height: 52 }} />
+                </div>
                 <h2 style={styles.title}>Select Your Character</h2>
                 <p style={styles.subtitle}>Choose which character you&apos;d like to sign in as</p>
                 {badgeError && <p style={styles.warn}>{badgeError}</p>}
