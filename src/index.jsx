@@ -25,7 +25,11 @@ import { sendDiscordErrorWebhook, getLastInputInteraction, getCurrentFormType, i
 import { checkIndexedDBAvailability, clearSiteData } from './utils/idbCache';
 
 // --- Navigation Tracking ---
-// Localhost-only: earliest JS-executed mark (bundle parsed + evaluating).
+// Earliest JS-executed mark (bundle parsed + evaluating). Also signals the
+// deploy-injected boot watchdog (inline script in index.html) that the entry
+// bundle loaded — without this, a stale tab whose entry 404s (Pages serves
+// HTML for the deleted bundle -> MIME error) would sit on a blank page.
+window.__PHMC_BOOTED = true;
 loadMark('bundle-evaluated');
 const navigationHistory = [];
 window.navigationHistory = navigationHistory; // Expose for error reporting
