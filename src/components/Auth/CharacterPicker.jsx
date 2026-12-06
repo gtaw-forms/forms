@@ -179,9 +179,16 @@ const CharacterPicker = () => {
             // task render '/' in the STALE tree (staged picker user) before
             // reload() tore the page down — anything throwing there flashed the
             // error boundary, then the reload "fixed itself". replace()
-            // unloads straight into the app (no transient render) and keeps
+            // unloads straight into the app (or the stashed post-pick
+            // destination for deep links) with no transient render, and keeps
             // the picker out of history.
-            window.location.replace(`${window.location.pathname}${window.location.search}#/`);
+            let dest = '#/';
+            try {
+                const raw = sessionStorage.getItem('phmc_post_pick_path') || '#/';
+                if (typeof raw === 'string' && raw.startsWith('#/')) dest = raw;
+                sessionStorage.removeItem('phmc_post_pick_path');
+            } catch { /* default destination stands */ }
+            window.location.replace(`${window.location.pathname}${window.location.search}${dest}`);
         } catch (err) {
             console.error('[CharacterPicker] Pick failed:', err);
             setFatal(err?.message || 'Sign in failed — please try again.');

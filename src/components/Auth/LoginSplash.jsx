@@ -1,11 +1,16 @@
-import React, { useState } from 'react';
-import GtaWorldLoginButton from './GtaWorldLoginButton';
+import React from 'react';
 import useGtaWorldAuth from '../../hooks/useGtaWorldAuth';
 import phmcLogo from '../../assets/phmc.png';
 
+/**
+ * LoginSplash — gate screen for deep links that need auth (admin panel,
+ * autopsy case links). Single button into the picker flow: the post-pick
+ * destination (this page's returnPath, or the current hash) is stashed in
+ * sessionStorage so the OAuth round-trip can't lose it. Role derives from
+ * the picked character — no toggle.
+ */
 const LoginSplash = ({ title, message, returnPath }) => {
     const { isLoading } = useGtaWorldAuth();
-    const [loginRole, setLoginRole] = useState('employee');
 
     // Re-evaluates on each render so it catches session data stored by OAuth callback
     const hasStoredSession = !!(
@@ -34,6 +39,13 @@ const LoginSplash = ({ title, message, returnPath }) => {
         );
     }
 
+    const goToLogin = () => {
+        try {
+            sessionStorage.setItem('phmc_post_pick_path', returnPath || window.location.hash || '#/');
+        } catch { /* non-fatal: picker defaults to '#/' */ }
+        window.location.hash = '#/login-v2';
+    };
+
     return (
         <div style={{
             display: 'flex',
@@ -54,51 +66,21 @@ const LoginSplash = ({ title, message, returnPath }) => {
                 {message || 'Users must login to access this app.'}
             </p>
 
-            <div style={{ marginBottom: '1.5rem' }}>
-                <div style={{
-                    display: 'flex',
-                    borderRadius: 8,
-                    overflow: 'hidden',
-                    border: '1px solid #ff8c00',
-                }}>
-                    <button type="button"
-                        onClick={() => setLoginRole('employee')}
-                        style={{
-                            padding: '10px 24px',
-                            border: 'none',
-                            cursor: 'pointer',
-                            backgroundColor: loginRole === 'employee' ? '#ff8c00' : 'transparent',
-                            color: loginRole === 'employee' ? '#fff' : '#ff8c00',
-                            fontWeight: 600,
-                            fontSize: '0.9rem',
-                            transition: 'all 0.2s',
-                        }}>
-                        <i className="fas fa-user-md"></i> PHMC Employee
-                    </button>
-                    <button type="button"
-                        onClick={() => setLoginRole('non-employee')}
-                        style={{
-                            padding: '10px 24px',
-                            border: 'none',
-                            cursor: 'pointer',
-                            borderLeft: '1px solid #ff8c00',
-                            backgroundColor: loginRole === 'non-employee' ? '#ff8c00' : 'transparent',
-                            color: loginRole === 'non-employee' ? '#fff' : '#ff8c00',
-                            fontWeight: 600,
-                            fontSize: '0.9rem',
-                            transition: 'all 0.2s',
-                        }}>
-                        <i className="fas fa-user"></i> Non Employee
-                    </button>
-                </div>
-                <p style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '6px' }}>
-                    {loginRole === 'employee'
-                        ? 'Verifies PHMC faction membership — grants full access.'
-                        : 'Skips faction check — faster login, limited functionality.'}
-                </p>
-            </div>
-
-            <GtaWorldLoginButton variant="primary" size="lg" returnPath={returnPath} role={loginRole} />
+            <button type="button" onClick={goToLogin} style={{
+                padding: '12px 32px',
+                border: 'none',
+                borderRadius: 999,
+                cursor: 'pointer',
+                backgroundColor: '#eab308',
+                color: '#000',
+                fontWeight: 700,
+                fontSize: '1rem',
+            }}>
+                Login with GTA World
+            </button>
+            <p style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '12px' }}>
+                PHMC staff, LEO and non-staff all sign in here — access follows your character.
+            </p>
         </div>
     );
 };

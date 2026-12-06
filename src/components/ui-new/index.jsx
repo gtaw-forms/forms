@@ -106,7 +106,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
   }, [panelCollapsed]);
 
   const { formsData, morgueRecords, isLoadingData, morgueLoading, loadMorgueRecords, factionsData, agencyDataStore, selectOptions: dataContextSelectOptions, factionListData } = useData();
-  const { user: realUser, isAuthenticated: realIsAuthenticated, characterName, swappableCharacters, factionData, isPhmcMember: realIsPhmcMember, accessLevel: realAccessLevel, login, logout, swapCharacter, canSwapCharacters, isLoading: authLoading, credentialsLoading, identityRefreshStatus } = useGtaWorldAuth();
+  const { user: realUser, isAuthenticated: realIsAuthenticated, characterName, swappableCharacters, factionData, isPhmcMember: realIsPhmcMember, accessLevel: realAccessLevel, logout, swapCharacter, canSwapCharacters, isLoading: authLoading, credentialsLoading, identityRefreshStatus } = useGtaWorldAuth();
 
   // ── Initial auth check — show loader until auth is fully resolved ──
   const [authChecking, setAuthChecking] = useState(true);
@@ -234,20 +234,16 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
   const { openImagePreview } = useModal();
   const { handleImageUpload, isUploading: isSigUploading } = useImageUpload(showNotification, () => {});
 
-  // ── Sign in handler ──
-  const handleLogin = (role) => {
-    console.log('[Auth] Initiating login with role:', role);
-    login({
-      role,
-      onSuccess: (userData) => {
-        console.log('[Auth] Login successful:', userData?.username);
-        showNotification(`Signed in as ${userData?.username || 'Unknown'}`, 'success');
-      },
-      onError: (err) => {
-        console.error('[Auth] Login failed:', err);
-        showNotification('Sign in failed: ' + err, 'error');
-      },
-    });
+  // ── Sign in handler (login-v2 cutover) ──
+  // Single entry point: stash where to land after the pick (deep links
+  // survive the OAuth round-trip via sessionStorage) and send the user to
+  // the picker flow. Role derives from the picked character — no toggle.
+  const goToLogin = () => {
+    try {
+      sessionStorage.setItem('phmc_post_pick_path', window.location.hash || '#/');
+    } catch { /* non-fatal: picker defaults to '#/' */ }
+    setShowLoginDialog(false);
+    window.location.hash = '#/login-v2';
   };
 
   // Derive finalSelectOptions like the production FormHandler does
@@ -1759,6 +1755,18 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                           <span style={{ fontWeight: 600, textAlign: 'right' }}>{cleanRankText(factionData.rank)}</span>
                         </div>
                       )}
+                      {!isPhmcMember && user?.affiliation?.rank && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, padding: '7px 0', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
+                          <span style={{ color: 'var(--text-faint)', flexShrink: 0 }}>Rank</span>
+                          <span style={{ fontWeight: 600, textAlign: 'right' }}>{user.affiliation.rank}</span>
+                        </div>
+                      )}
+                      {!isPhmcMember && user?.affiliation?.dept && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, padding: '7px 0', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
+                          <span style={{ color: 'var(--text-faint)', flexShrink: 0 }}>Department</span>
+                          <span style={{ fontWeight: 600, textAlign: 'right' }}>{String(user.affiliation.dept).toUpperCase()}</span>
+                        </div>
+                      )}
                       <div className="field">
                         <label>Access Level</label>
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', overflow: 'hidden' }}>
@@ -2313,28 +2321,26 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
         loadReport={handleLoadReport}
         onEditReport={(meta) => setEditingDeployedReport(meta)}
       />
-      {/* ─── Sign In Role Dialog ─── */}
+      {/* ─── Sign In Dialog (login-v2 cutover: one button, no role toggle) ─── */}
       {showLoginDialog && (
         <div className="modal-overlay open" onClick={() => setShowLoginDialog(false)} style={{ display: 'flex', zIndex: 1100 }}>
-          <div className="modal-box" onClick={e => e.stopPropagation()} style={{ maxWidth: 360 }}>
+          <div className="modal-box" onClick={e => e.stopPropagation()} style={{ maxWidth: 360, textAlign: 'center' }}>
             <div className="modal-head">
               <h3><i className="fas fa-sign-in-alt" style={{ color: 'var(--teal)' }} /> Sign In</h3>
               <button className="modal-close" onClick={() => setShowLoginDialog(false)} aria-label="Close">✕</button>
             </div>
             <div className="modal-body">
               <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 16, lineHeight: 1.5 }}>
-                Are you PHMC staff or a non-staff member?
+                One sign-in for everything — pick your character after the GTA World login.
+                Access is set by the character you pick.
               </p>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <button className="btn btn-primary" style={{ justifyContent: 'center' }}
-                  onClick={() => { setShowLoginDialog(false); handleLogin('employee'); }}>
-                  <i className="fas fa-user-md me-1" /> PHMC Staff
-                </button>
-                <button className="btn btn-ghost" style={{ justifyContent: 'center' }}
-                  onClick={() => { setShowLoginDialog(false); handleLogin('non-employee'); }}>
-                  <i className="fas fa-user me-1" /> Non Staff
-                </button>
-              </div>
+              <button className="btn btn-primary" style={{ justifyContent: 'center', width: '100%' }}
+                onClick={goToLogin}>
+                <i className="fas fa-sign-in-alt me-1" /> Login with GTA World
+              </button>
+              <p style={{ fontSize: 11.5, color: 'var(--text-faint)', marginTop: 12, marginBottom: 0 }}>
+                PHMC staff, LEO and non-staff all sign in here.
+              </p>
             </div>
           </div>
         </div>
