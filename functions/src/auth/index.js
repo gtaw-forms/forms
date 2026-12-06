@@ -123,51 +123,54 @@ function resolveRosterCharacter(character, allMembers) {
 export { resolveRosterCharacter };
 
 /**
- * LSPD UCP roster (VPS file) for picker badge resolution — shared by
- * checkOwnCharacters + finalizeCharacterSelection.
+ * VPS roster files for picker badge resolution — shared by
+ * checkOwnCharacters + finalizeCharacterSelection. Covers every department
+ * the roster API serves (lspd UCP-sourced, lssd/sadcr/dao forum-sourced).
  *
- * Server-to-server only: the functions runtime fetches the VPS roster file
- * and matches ONLY the caller's own ids against it. Nothing beyond the
- * already-returned per-id entries reaches the client.
+ * Server-to-server only: the functions runtime fetches each file and matches
+ * ONLY the caller's own ids against it. Nothing beyond the already-returned
+ * per-id entries reaches the client.
  */
-let lspdRosterCache = { at: 0, data: null };
-const LSPD_ROSTER_CACHE_MS = 10 * 60 * 1000;
+const VPS_ROSTER_FACTIONS = ['lspd', 'lssd', 'sadcr', 'dao'];
+const vpsRosterCaches = new Map();
+const VPS_ROSTER_CACHE_MS = 10 * 60 * 1000;
 
-async function fetchLspdRosterMembers() {
-    if (lspdRosterCache.data && Date.now() - lspdRosterCache.at < LSPD_ROSTER_CACHE_MS) {
-        return lspdRosterCache.data;
+async function fetchVpsRosterMembers(faction) {
+    const cached = vpsRosterCaches.get(faction);
+    if (cached?.data && Date.now() - cached.at < VPS_ROSTER_CACHE_MS) {
+        return cached.data;
     }
     const apiBase = (process.env.MORGUE_API_URL || 'https://api.frosty-dev.uk').replace(/\/$/, '');
     const apiKey = process.env.MORGUE_API_KEY;
     if (!apiKey) {
-        console.warn('[LSPD-ROSTER] MORGUE_API_KEY not configured — skipping LSPD match.');
-        return null;
+        console.warn(`[VPS-ROSTER:${faction}] MORGUE_API_KEY not configured — skipping ${faction} match.`);
+        return cached?.data || null;
     }
     try {
-        const res = await fetch(`${apiBase}/api/roster/lspd`, {
+        const res = await fetch(`${apiBase}/api/roster/${faction}`, {
             headers: { 'x-api-key': apiKey },
             signal: AbortSignal.timeout(10000),
         });
         if (!res.ok) {
-            console.warn(`[LSPD-ROSTER] VPS roster fetch HTTP ${res.status} — keeping previous.`);
-            return lspdRosterCache.data;
+            console.warn(`[VPS-ROSTER:${faction}] VPS roster fetch HTTP ${res.status} — keeping previous.`);
+            return cached?.data || null;
         }
         const body = await res.json();
         const members = Array.isArray(body?.members) ? body.members : [];
-        lspdRosterCache = { at: Date.now(), data: members };
+        vpsRosterCaches.set(faction, { at: Date.now(), data: members });
         return members;
     } catch (err) {
-        console.warn('[LSPD-ROSTER] VPS roster fetch failed (non-fatal):', err?.message || err);
-        return lspdRosterCache.data;
+        console.warn(`[VPS-ROSTER:${faction}] VPS roster fetch failed (non-fatal):`, err?.message || err);
+        return cached?.data || null;
     }
 }
 
 /**
- * Match an OWN UCP character against the LSPD roster file: characterId first,
- * then exact name (covers the account-id-as-characterId mismatch). The phpBB
- * file predates characterIds — entries without one match by name only.
+ * Match an OWN UCP character against a VPS roster file: characterId first,
+ * then exact name (covers the account-id-as-characterId mismatch). Files
+ * without characterIds (phpBB scrapes) match by name only.
  */
-function resolveLspdCharacter(raw, members) {
+function resolveVpsRosterCharacter(raw, members) {
     if (!raw || !Array.isArray(members) || members.length === 0) return null;
     const id = raw.id != null ? String(raw.id) : null;
     if (id) {
@@ -992,7 +995,6 @@ export const checkOwnCharacters = onCall({
     if (ownedIds.length > 0) {
         const membersSnapshot = await db.ref('factions/364/members').once('value');
         const allMembers = membersSnapshot.val() || {};
-        const lspdMembers = await fetchLspdRosterMembers();
         for (const id of ownedIds) {
             const raw = ownById.get(id);
             const resolved = resolveRosterCharacter(raw, allMembers);
@@ -1006,14 +1008,32 @@ export const checkOwnCharacters = onCall({
                 };
                 continue;
             }
-            const lspd = resolveLspdCharacter(raw, lspdMembers);
-            if (lspd) {
+            // Other departments (LSPD UCP-sourced, LSSD/SADCR/DAO forum-sourced):
+            // same per-id shape, factual membership only — never a grant.
+            let affiliation = null;
+            for (const dept of VPS_ROSTER_FACTIONS) {
+                const members = await fetchVpsRosterMembers(dept);
+                const hit = resolveVpsRosterCharacter(raw, members);
+                if (hit) {
+                    affiliation = {
+                        dept,
+                        characterName: hit.name || null,
+                        rank: hit.rank || null,
+                        scriptRank: hit.scriptRank ?? 0,
+                        characterId: hit.characterId != null ? String(hit.characterId) : id,
+                        badgeNumber: hit.badgeNumber || null,
+                    };
+                    break;
+                }
+            }
+            if (affiliation) {
                 characters[id] = {
                     isMember: false,
-                    memberOf: 'lspd',
-                    characterName: lspd.name || null,
-                    rank: lspd.rank || null,
-                    scriptRank: lspd.scriptRank ?? 0,
+                    memberOf: affiliation.dept,
+                    characterName: affiliation.characterName,
+                    rank: affiliation.rank,
+                    scriptRank: affiliation.scriptRank,
+                    badgeNumber: affiliation.badgeNumber,
                 };
                 continue;
             }
@@ -1142,17 +1162,27 @@ export const finalizeCharacterSelection = onCall({
         scriptRank: resolved.memberData.scriptRank
     } : null;
 
-    // LSPD pick: display-only credentials for the picker + session. Never
-    // enters the token claims — author-scoped RTDB rules must keep seeing a
-    // non-member (characterName stays null above).
-    const lspdMembers = memberData ? null : await fetchLspdRosterMembers();
-    const lspdHit = memberData ? null : resolveLspdCharacter(pickedRaw, lspdMembers);
-    const lspdData = lspdHit ? {
-        characterId: lspdHit.characterId != null ? String(lspdHit.characterId) : pickedId,
-        characterName: lspdHit.name || null,
-        rank: lspdHit.rank || null,
-        scriptRank: lspdHit.scriptRank ?? 0,
-    } : null;
+    // Other-department pick: display-only credentials for the picker + session.
+    // Never enters the token claims — author-scoped RTDB rules must keep
+    // seeing a non-member (characterName stays null above).
+    let affiliation = null;
+    if (!memberData) {
+        for (const dept of VPS_ROSTER_FACTIONS) {
+            const members = await fetchVpsRosterMembers(dept);
+            const hit = resolveVpsRosterCharacter(pickedRaw, members);
+            if (hit) {
+                affiliation = {
+                    dept,
+                    characterId: hit.characterId != null ? String(hit.characterId) : pickedId,
+                    characterName: hit.name || null,
+                    rank: hit.rank || null,
+                    scriptRank: hit.scriptRank ?? 0,
+                    badgeNumber: hit.badgeNumber || null,
+                };
+                break;
+            }
+        }
+    }
 
     // All of the account's PHMC characters (for the in-app character switcher).
     const factionMembers = [];
@@ -1196,13 +1226,13 @@ export const finalizeCharacterSelection = onCall({
         throw new functions.https.HttpsError('internal', 'Could not start your session — please try again.');
     }
 
-    console.log(`[finalizeCharacterSelection] ${finalUser.username} picked ${pickedId} (member=${isMember}, lspd=${!!lspdData}, elevated=${isElevated})`);
+    console.log(`[finalizeCharacterSelection] ${finalUser.username} picked ${pickedId} (member=${isMember}, affiliation=${affiliation?.dept || 'none'}, elevated=${isElevated})`);
 
     return {
         success: true,
         firebaseCustomToken,
         character: memberData,
-        lspd: lspdData,
+        affiliation,
         isFactionMember: isMember,
         permissions: additionalClaims.permissions,
         accessLevel: additionalClaims.accessLevel,

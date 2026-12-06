@@ -161,9 +161,9 @@ const CharacterPicker = () => {
                 loginRole: res.loginRole || (res.isFactionMember ? 'employee' : 'non-employee'),
                 isFactionMember: res.isFactionMember,
                 faction: res.character || null,
-                // LSPD credentials are display-only (limited shell stays
+                // Other-department credentials are display-only (limited shell stays
                 // limited — this never enters the token claims).
-                lspd: res.lspd || null,
+                affiliation: res.affiliation || null,
                 permissions: res.permissions || [],
                 accessLevel: res.accessLevel || 'none',
                 allFactionCharacters: res.allFactionCharacters || [],
@@ -213,8 +213,8 @@ const CharacterPicker = () => {
                     ? <span style={styles.rowArrow}>…</span>
                     : (memberOf === 'phmc'
                         ? <span style={styles.factionPill}>Faction</span>
-                        : memberOf === 'lspd'
-                            ? <span style={styles.lspdPill}>LSPD</span>
+                        : memberOf
+                            ? <span style={styles.deptPill}>{memberOf.toUpperCase()}</span>
                             : <span style={styles.limitedPill}>Limited</span>)}
             </button>
         );
@@ -277,7 +277,7 @@ const styles = {
         fontSize: 11, fontWeight: 700, color: '#7ee2ae',
         border: '1px solid #1f9d63', borderRadius: 999, padding: '3px 10px', flex: 'none',
     },
-    lspdPill: {
+    deptPill: {
         fontSize: 11, fontWeight: 700, color: '#9ec5ff',
         border: '1px solid #2f81f7', borderRadius: 999, padding: '3px 10px', flex: 'none',
     },
