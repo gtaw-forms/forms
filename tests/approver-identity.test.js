@@ -8,6 +8,7 @@ import {
     resolveApproverLabel,
     resolveFilingApprover,
     clearApproverCache,
+    applyApproverToBbcode,
     APPROVER_FALLBACK_LABEL,
 } from '../discord-bot/services/approverIdentity.js';
 
@@ -64,6 +65,27 @@ describe('resolveApproverLabel', () => {
     it('falls back without a db (offline paths)', async () => {
         await expect(resolveApproverLabel(null, { discordId: 'discord-1', discordName: 'jadey' }))
             .resolves.toBe(APPROVER_FALLBACK_LABEL);
+    });
+});
+
+describe('applyApproverToBbcode', () => {
+    const bb = '[bold]Opinion:[/bold]\nGSW[br][/br]\n[bold]Approved by:[/bold]\nSupervising Medical Examiner A.F[/justify][/divbox]';
+
+    it('swaps the generic save-time line for the real approver', () => {
+        const { bbCode, replaced } = applyApproverToBbcode(bb, 'Hospital Vice President Jade Stewart');
+        expect(replaced).toBe(true);
+        expect(bbCode).toContain('[bold]Approved by:[/bold]\nHospital Vice President Jade Stewart');
+        expect(bbCode).not.toContain('Supervising Medical Examiner A.F');
+    });
+
+    it('leaves BBCode without the marker untouched', () => {
+        const bare = '[bold]Opinion:[/bold]\nGSW';
+        expect(applyApproverToBbcode(bare, 'Hospital Vice President Jade Stewart')).toEqual({ bbCode: bare, replaced: false });
+    });
+
+    it('never writes the fallback over itself (no fake approver)', () => {
+        expect(applyApproverToBbcode(bb, APPROVER_FALLBACK_LABEL)).toEqual({ bbCode: bb, replaced: false });
+        expect(applyApproverToBbcode(bb, '')).toEqual({ bbCode: bb, replaced: false });
     });
 });
 
