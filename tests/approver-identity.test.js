@@ -63,6 +63,24 @@ describe('resolveApproverLabel', () => {
         expect(APPROVER_FALLBACK_LABEL).toBe('Supervising Medical Examiner A.F');
     });
 
+    it('resolves via server nickname when no Discord mapping exists', async () => {
+        const db = fakeDb({
+            'factions/364/members': MEMBERS,
+            'autopsy-requests/discord-members': {},
+        });
+        await expect(resolveApproverLabel(db, { discordId: 'discord-9', discordName: 'somebody', nickname: 'Jade Stewart' }))
+            .resolves.toBe('Hospital Vice President Jade Stewart');
+    });
+
+    it('ignores a nickname that matches nobody', async () => {
+        const db = fakeDb({
+            'factions/364/members': MEMBERS,
+            'autopsy-requests/discord-members': {},
+        });
+        await expect(resolveApproverLabel(db, { discordId: 'discord-9', nickname: 'Not A Person' }))
+            .resolves.toBe(APPROVER_FALLBACK_LABEL);
+    });
+
     it('falls back when the mapping points at nobody on the roster', async () => {
         // discord-members can map names with no faction row (e.g. a retired
         // supervisor): rank must come from the roster, never invented.
@@ -117,6 +135,16 @@ describe('resolveFilingApprover', () => {
         const caseRec = { audit: { decidedByDiscordId: 'discord-1', decidedBy: 'jadey' } };
         await expect(resolveFilingApprover({ db, entry: {}, caseRec }))
             .resolves.toBe('Hospital Vice President Jade Stewart');
+    });
+
+    it('uses the stored server nickname when nothing else links', async () => {
+        const db = fakeDb({
+            'factions/364/members': MEMBERS,
+            'autopsy-requests/discord-members': {},
+        });
+        const caseRec = { audit: { decidedByDiscordId: 'discord-9', decidedByNickname: 'Alyson Frost' } };
+        await expect(resolveFilingApprover({ db, entry: {}, caseRec }))
+            .resolves.toBe('Supervising Medical Examiner Alyson Frost');
     });
 
     it('falls back when there is no approver anywhere', async () => {
