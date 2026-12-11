@@ -326,8 +326,8 @@ describe('auditPanelExpiryNote', () => {
         expect(auditPanelExpiryNote(null)).toBe('');
     });
 
-    it('is a three-hour TTL', () => {
-        expect(AUDIT_PANEL_TTL_MS).toBe(3 * 60 * 60 * 1000);
+    it('is a three-minute TTL', () => {
+        expect(AUDIT_PANEL_TTL_MS).toBe(3 * 60 * 1000);
     });
 
     it('only lands on a decided embed', () => {
