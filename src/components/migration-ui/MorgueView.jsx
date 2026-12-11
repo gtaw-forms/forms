@@ -4,6 +4,7 @@
 // with the mock platform: records list, report-style tabs, cards and raw payload.
 import React, { useEffect, useMemo, useState } from 'react';
 import { useData } from '../../contexts/DataContext';
+import { MORGUE_WINDOW_DAYS } from '../../utils/morgue';
 import { formatTimestampShortUTC, isLocalPreview } from './viewModel';
 import { DEMO_MORGUE_RECORDS } from './demoData';
 import { recordContainsCK } from '../../utils/morgue';
@@ -212,10 +213,27 @@ function MorgueRecordDetail({ record, demo, onBack }) {
 }
 
 export default function MorgueView({ onBackToRecords, isAuthenticated = false }) {
-  const { morgueRecords, morgueLoading, loadMorgueRecords, morgueRecordsError } = useData();
+  const { morgueRecords, morgueLoading, morgueScope, loadMorgueRecords, morgueRecordsError } = useData();
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all'); // all | identified | unidentified
   const [ckOnly, setCkOnly] = useState(false);
+  const [searchingArchive, setSearchingArchive] = useState(false);
+  const isArchive = morgueScope?.type === 'archive';
+  const archiveTotal = typeof morgueScope?.total === 'number' ? morgueScope.total : null;
+  const runArchiveSearch = async () => {
+    const q = query.trim();
+    if (!q || searchingArchive) return;
+    setSearchingArchive(true);
+    try {
+      await loadMorgueRecords({ q, limit: 500 });
+    } finally {
+      setSearchingArchive(false);
+    }
+  };
+  const clearArchiveSearch = () => {
+    setQuery('');
+    loadMorgueRecords({ days: MORGUE_WINDOW_DAYS });
+  };
   const [selected, setSelected] = useState(null);
   const [demoMode, setDemoMode] = useState(false);
 
@@ -225,7 +243,9 @@ export default function MorgueView({ onBackToRecords, isAuthenticated = false })
       if (isLocalPreview()) setDemoMode(true);
       return;
     }
-    if (!(morgueRecords || []).length) loadMorgueRecords();
+    // Trailing window only — the archive search + Load-case full fetch cover
+    // older bodies without downloading 7k+ records up front.
+    if (!(morgueRecords || []).length) loadMorgueRecords({ days: MORGUE_WINDOW_DAYS });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAuthenticated]);
 
@@ -290,7 +310,7 @@ export default function MorgueView({ onBackToRecords, isAuthenticated = false })
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {isAuthenticated ? (
-            <button type="button" className="btn ghost" onClick={() => loadMorgueRecords()}>Reload</button>
+            <button type="button" className="btn ghost" onClick={() => { if (isArchive) runArchiveSearch(); else loadMorgueRecords({ force: true, days: MORGUE_WINDOW_DAYS }); }}>Reload</button>
           ) : null}
           <button type="button" className="btn" onClick={onBackToRecords}>View all records</button>
         </div>
@@ -310,6 +330,15 @@ export default function MorgueView({ onBackToRecords, isAuthenticated = false })
           placeholder="Search name, case #, location, cause…"
           onChange={(e) => setQuery(e.target.value)}
         />
+        <button
+          type="button"
+          className="btn ghost"
+          disabled={searchingArchive || !query.trim()}
+          onClick={runArchiveSearch}
+          title="Search the full morgue archive (all years) on the server — the list only holds the most recent records"
+        >
+          {searchingArchive ? 'Searching…' : 'Search Morgue Archive'}
+        </button>
         <div className="tabs rep-switch">
           {[
             { id: 'all', label: 'All' },
@@ -331,6 +360,15 @@ export default function MorgueView({ onBackToRecords, isAuthenticated = false })
           CK only
         </label>
       </div>
+
+      {isArchive ? (
+        <div className="notice">
+          Archive results for “<strong>{morgueScope.q}</strong>”
+          {archiveTotal !== null ? <> — showing {filtered.length} of {archiveTotal}</> : null}
+          {' · '}
+          <button type="button" className="btn ghost" style={{ marginLeft: 8 }} onClick={clearArchiveSearch}>Back to recent</button>
+        </div>
+      ) : null}
 
       {morgueRecordsError && !demoMode ? (
         <div className="notice err">

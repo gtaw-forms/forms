@@ -10,8 +10,13 @@ import MassRequestAutopsyModal from './MassRequestAutopsyModal';
 import MorgueBodyMapModal from './MorgueBodyMapModal';
 import MorgueRecordCard from './MorgueRecordCard';
 import { downloadMorgueRecordCard, uploadMorgueRecordCard } from '../../utils/morgueRecordCard.jsx';
+import { MORGUE_WINDOW_DAYS } from '../../utils/morgue';
 
 const PAGE_SIZE = 50;
+// Archive search page cap: full-history `q` matches can be large; the first
+// page plus the total is enough to confirm a match before refining.
+const ARCHIVE_PAGE_LIMIT = 500;
+
 const IS_LOCALHOST = window.location.hostname === 'localhost';
 
 // Mirrors functions/index.js MORGUE_UPDATE_COOLDOWN_MS (one ping per window).
@@ -31,9 +36,10 @@ const shortTOD = (t) => {
 // human-facing fallback so a cached record without firebaseKey still selects.
 const recordKey = (r) => String(r?.firebaseKey || r?.caseId || r?.name || '');
 
-const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAuthenticated, characterName, user, accessLevel }) => {
+const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAuthenticated, characterName, user, accessLevel, morgueScope }) => {
   const [search, setSearch] = useState('');
   const [ckOnly, setCkOnly] = useState(false);
+  const [searchingArchive, setSearchingArchive] = useState(false);
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [requestingAutopsy, setRequestingAutopsy] = useState(null);
@@ -53,6 +59,8 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
   // referentially stable (it re-creates when its DataContext deps change), so a
   // bare [deps] effect re-fires on every render; if the fetch fails and leaves
   // `records` empty, that became an unbounded reload loop (hundreds/sec).
+  // Loads the trailing window (not the full 7k+ history) — older bodies are
+  // reached via the archive search below or the Load-case full fetch.
   const autoLoadFiredRef = useRef(false);
 
   // Morgue audit telemetry retired 2026-10-08 (hourly rollup removed).
@@ -150,8 +158,29 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
     if (autoLoadFiredRef.current) return;
     if (isLoading || records.length > 0 || !loadRecords) return;
     autoLoadFiredRef.current = true;
-    loadRecords();
+    loadRecords({ days: MORGUE_WINDOW_DAYS });
   }, [canAccess, isLoading, loadRecords, records.length]);
+
+  // Archive search: full-history server search for older bodies. The local
+  // search box keeps filtering the loaded window; this reaches everything.
+  const runArchiveSearch = async () => {
+    const q = search.trim();
+    if (!q || searchingArchive || !loadRecords) return;
+    setSearchingArchive(true);
+    setPage(1);
+    try {
+      await loadRecords({ q, limit: ARCHIVE_PAGE_LIMIT });
+    } finally {
+      setSearchingArchive(false);
+    }
+  };
+  const clearArchiveSearch = () => {
+    setSearch('');
+    setPage(1);
+    if (loadRecords) loadRecords({ days: MORGUE_WINDOW_DAYS });
+  };
+  const isArchive = morgueScope?.type === 'archive';
+  const archiveTotal = typeof morgueScope?.total === 'number' ? morgueScope.total : null;
 
   // Reset to page 1 when search/filter changes
   useEffect(() => { setPage(1); }, [search, ckOnly]);
@@ -278,7 +307,13 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
       <div style={{ padding: '12px 18px 10px', borderBottom: '1px solid var(--border)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10 }}>
           <span style={{ fontSize: 16, fontWeight: 800, color: 'var(--text)' }}>Morgue Records</span>
-          <span style={{ fontSize: 11, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>{records.length.toLocaleString()} intakes</span>
+          <span style={{ fontSize: 11, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
+            {isArchive
+              ? `Archive results · ${records.length.toLocaleString()}${archiveTotal !== null ? ` of ${archiveTotal.toLocaleString()}` : ''}`
+              : morgueScope?.type === 'window'
+                ? `Newest ${records.length.toLocaleString()}${archiveTotal !== null ? ` of ${archiveTotal.toLocaleString()}` : ''} · last ${MORGUE_WINDOW_DAYS} days`
+                : `${records.length.toLocaleString()} intakes`}
+          </span>
           <span style={{
             marginLeft: 'auto', fontSize: 11, whiteSpace: 'nowrap',
             color: isOverdue ? 'var(--amber)' : 'var(--teal)',
@@ -291,6 +326,15 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
         <div className="lookup-bar" style={{ marginBottom: 8 }}>
           <input type="text" placeholder="Search by decedent name, OOC name, case ID or street…" value={search}
             onChange={e => setSearch(e.target.value)} />
+          <button
+            className="btn btn-ghost"
+            style={{ fontSize: 12, whiteSpace: 'nowrap', borderRadius: 20, padding: '8px 16px' }}
+            onClick={runArchiveSearch}
+            disabled={searchingArchive || !search.trim()}
+            title="Search the full morgue archive (all years) on the server — the list above only holds the most recent records"
+          >
+            {searchingArchive ? <><i className="fas fa-spinner fa-spin me-1" />Searching…</> : <><i className="fas fa-archive me-1" />Search Morgue Archive</>}
+          </button>
           <button
             className="btn btn-ghost"
             style={{
@@ -327,6 +371,23 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
             <i className="fas fa-map-location-dot me-1" /> Body Map
           </button>
         </div>
+        {isArchive && (
+          <div style={{
+            display: 'flex', alignItems: 'center', gap: 10, margin: '0 0 8px',
+            padding: '8px 12px', borderRadius: 8,
+            background: 'var(--teal-dim)', border: '1px solid var(--border-accent)',
+            fontSize: 12, color: 'var(--text)',
+          }}>
+            <i className="fas fa-archive" style={{ color: 'var(--teal)' }} />
+            <span style={{ flex: 1 }}>
+              Archive results for “<strong>{morgueScope.q}</strong>”
+              {archiveTotal !== null && <> — showing {records.length.toLocaleString()} of {archiveTotal.toLocaleString()} (refine your search for older or narrower matches)</>}
+            </span>
+            <button className="btn btn-ghost" style={{ fontSize: 11.5, whiteSpace: 'nowrap', padding: '4px 10px' }} onClick={clearArchiveSearch} title="Back to the most recent records">
+              <i className="fas fa-xmark me-1" />Back to recent
+            </button>
+          </div>
+        )}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 10.5, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
           <input
             ref={selectAllRef}
@@ -336,7 +397,7 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
             title="Select every body on this page"
             aria-label="Select every body on this page"
           />
-          <span>Showing {filtered.length} of {records.length} · newest first · tick rows for batch requests (shift-click selects a range)</span>
+          <span>Showing {filtered.length} of {records.length}{isArchive ? ' (archive results)' : morgueScope?.type === 'window' ? ` (newest ${MORGUE_WINDOW_DAYS} days)` : ''} · newest first · tick rows for batch requests (shift-click selects a range)</span>
           {selectedCount > 0 && <span style={{ color: 'var(--teal)' }}>· {selectedCount} selected</span>}
         </div>
       </div>
@@ -363,7 +424,7 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '3rem', gap: 12 }}>
             <i className="fas fa-database" style={{ fontSize: 28, opacity: 0.3, color: 'var(--text-faint)' }} />
             <p style={{ color: 'var(--text-faint)', fontSize: 13, margin: 0 }}>No morgue records loaded.</p>
-            <button className="btn btn-ghost" onClick={() => loadRecords?.({ force: true })} style={{ fontSize: 12 }}>
+            <button className="btn btn-ghost" onClick={() => loadRecords?.({ force: true, days: MORGUE_WINDOW_DAYS })} style={{ fontSize: 12 }}>
               <i className="fas fa-sync me-1" /> Load Records
             </button>
           </div>
@@ -478,8 +539,8 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
             Next <i className="fas fa-chevron-right ms-1" />
           </button>
           <button className="btn btn-ghost"
-            title="Re-download the morgue database (this does not ask staff to re-import the in-game morgue)"
-            onClick={() => { setSearch(''); setPage(1); loadRecords?.({ force: true }); }}
+            title={isArchive ? 'Re-run the archive search' : `Refresh the newest ${MORGUE_WINDOW_DAYS} days (this does not ask staff to re-import the in-game morgue)`}
+            onClick={() => { if (isArchive) { runArchiveSearch(); } else { setSearch(''); setPage(1); loadRecords?.({ force: true, days: MORGUE_WINDOW_DAYS }); } }}
             style={{ fontSize: 11.5, padding: '6px 12px' }}>
             <i className="fas fa-sync" />
           </button>
