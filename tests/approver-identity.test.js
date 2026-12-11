@@ -1,0 +1,93 @@
+/**
+ * Approver identity: "Rank FullName" resolution, emoji-stripped ranks, and
+ * the generic fallback when nobody resolves.
+ */
+import { describe, it, expect, beforeEach } from 'vitest';
+import {
+    stripEmojis,
+    resolveApproverLabel,
+    resolveFilingApprover,
+    clearApproverCache,
+    APPROVER_FALLBACK_LABEL,
+} from '../discord-bot/services/approverIdentity.js';
+
+// Minimal Firebase Admin stub: ref(path).once('value') -> { exists, val }.
+const fakeDb = (nodes = {}) => ({
+    ref: (path) => ({
+        once: async () => ({
+            exists: () => nodes[path] != null,
+            val: () => nodes[path] ?? null,
+        }),
+    }),
+});
+
+const MEMBERS = {
+    101: { characterName: 'Jade Stewart', rank: 'Hospital Vice President', discord: 'discord-1' },
+    102: { characterName: 'Alyson Frost', rank: 'Supervising Medical Examiner', discord: 'discord-2' },
+};
+
+describe('stripEmojis', () => {
+    it('removes emoji and variation selectors from ranks', () => {
+        expect(stripEmojis('Chief ✨ Medical Examiner')).toBe('Chief Medical Examiner');
+        expect(stripEmojis('Supervisor ❤️‍🔥')).toBe('Supervisor');
+        expect(stripEmojis('Hospital Vice President')).toBe('Hospital Vice President');
+        expect(stripEmojis(null)).toBe('');
+    });
+});
+
+describe('resolveApproverLabel', () => {
+    beforeEach(() => clearApproverCache());
+
+    it('builds "Rank FullName" from the faction roster', async () => {
+        const db = fakeDb({ 'factions/364/members': MEMBERS });
+        await expect(resolveApproverLabel(db, { discordId: 'discord-1', discordName: 'jadey' }))
+            .resolves.toBe('Hospital Vice President Jade Stewart');
+    });
+
+    it('strips emoji from the rank in the label', async () => {
+        const db = fakeDb({
+            'factions/364/members': {
+                103: { characterName: 'Robin Vale', rank: 'Supervisor ✨', discord: 'discord-9' },
+            },
+        });
+        await expect(resolveApproverLabel(db, { discordId: 'discord-9' }))
+            .resolves.toBe('Supervisor Robin Vale');
+    });
+
+    it('falls back to the generic title when nothing matches', async () => {
+        const db = fakeDb({ 'factions/364/members': MEMBERS });
+        await expect(resolveApproverLabel(db, { discordId: 'nobody', discordName: 'ghost' }))
+            .resolves.toBe(APPROVER_FALLBACK_LABEL);
+        expect(APPROVER_FALLBACK_LABEL).toBe('Supervising Medical Examiner A.F');
+    });
+
+    it('falls back without a db (offline paths)', async () => {
+        await expect(resolveApproverLabel(null, { discordId: 'discord-1', discordName: 'jadey' }))
+            .resolves.toBe(APPROVER_FALLBACK_LABEL);
+    });
+});
+
+describe('resolveFilingApprover', () => {
+    beforeEach(() => clearApproverCache());
+
+    it('prefers the live actor over the stored audit', async () => {
+        const db = fakeDb({ 'factions/364/members': MEMBERS });
+        const entry = { audit: { decidedByDiscordId: 'discord-1', decidedBy: 'jadey' } };
+        await expect(resolveFilingApprover({
+            db, entry, actor: { discordId: 'discord-2', name: 'aly' },
+        })).resolves.toBe('Supervising Medical Examiner Alyson Frost');
+    });
+
+    it('uses the stored audit decision when the approver is gone', async () => {
+        const db = fakeDb({ 'factions/364/members': MEMBERS });
+        const caseRec = { audit: { decidedByDiscordId: 'discord-1', decidedBy: 'jadey' } };
+        await expect(resolveFilingApprover({ db, entry: {}, caseRec }))
+            .resolves.toBe('Hospital Vice President Jade Stewart');
+    });
+
+    it('falls back when there is no approver anywhere', async () => {
+        const db = fakeDb({ 'factions/364/members': MEMBERS });
+        await expect(resolveFilingApprover({ db, entry: { audit: {} } }))
+            .resolves.toBe(APPROVER_FALLBACK_LABEL);
+    });
+});

@@ -26,7 +26,7 @@ import {
   applyPortalFieldLimit,
   normalizePortalText,
   isMassFatalityFormId,
-  ME_APPROVED_BY,
+  ME_APPROVED_BY_FALLBACK,
 } from '../discord-bot/services/lspdPortalForms.js';
 
 const coronerData = (over = {}) => ({
@@ -314,12 +314,12 @@ describe('lspdPortalForms — medical-examiner payload', () => {
     expect(r.errors.join(' ')).toMatch(/Cause of Death is empty/);
   });
 
-  it('pins the standing approver policy (Chief Medical Examiner)', () => {
-    expect(ME_APPROVED_BY).toBe('Chief Medical Examiner Anne Carter');
-    // Builder-level fail-closed stays: callers supply the constant.
-    const r = buildMedicalExaminerPayload(autopsyData(), { ...meCtx(), approvedBy: ME_APPROVED_BY });
+  it('pins the generic fallback approver (no named person)', () => {
+    expect(ME_APPROVED_BY_FALLBACK).toBe('Supervising Medical Examiner A.F');
+    // Builder-level fail-closed stays: callers supply the approver.
+    const r = buildMedicalExaminerPayload(autopsyData(), { ...meCtx(), approvedBy: ME_APPROVED_BY_FALLBACK });
     expect(r.ok).toBe(true);
-    expect(r.fields.filter((f) => f.label === 'Approved By')[0].value).toBe(ME_APPROVED_BY);
+    expect(r.fields.filter((f) => f.label === 'Approved By')[0].value).toBe(ME_APPROVED_BY_FALLBACK);
   });
 
   it('maps Accidental manner and empty-metal honestly', () => {    const r = buildMedicalExaminerPayload(
