@@ -18,9 +18,13 @@ const MEMBERS = {
 };
 
 // Fake Admin RTDB: ref(path) serves fixture nodes; child(path).set records writes.
+const DM = { 'jade stewart': 'discord-1', 'alyson frost': 'discord-2' };
 const fakeDb = (nodes = {}, writes = []) => ({
     ref: (path) => ({
-        once: async () => ({ exists: () => nodes[path] != null, val: () => nodes[path] ?? null }),
+        once: async () => {
+            const v = path === 'autopsy-requests/discord-members' ? (nodes[path] ?? DM) : nodes[path];
+            return { exists: () => v != null, val: () => v ?? null };
+        },
         child: (sub) => ({
             set: async (v) => { writes.push({ path: `${path}/${sub}`, value: v }); },
             update: async (v) => { writes.push({ path: `${path}/${sub}`, value: v, update: true }); },

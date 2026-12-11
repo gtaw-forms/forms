@@ -13,12 +13,13 @@ import {
 } from '../discord-bot/services/approverIdentity.js';
 
 // Minimal Firebase Admin stub: ref(path).once('value') -> { exists, val }.
+const DM = { 'jade stewart': 'discord-1', 'alyson frost': 'discord-2', 'robin vale': 'discord-9' };
 const fakeDb = (nodes = {}) => ({
     ref: (path) => ({
-        once: async () => ({
-            exists: () => nodes[path] != null,
-            val: () => nodes[path] ?? null,
-        }),
+        once: async () => {
+            const v = path === 'autopsy-requests/discord-members' ? (nodes[path] ?? DM) : nodes[path];
+            return { exists: () => v != null, val: () => v ?? null };
+        },
     }),
 });
 
@@ -60,6 +61,17 @@ describe('resolveApproverLabel', () => {
         await expect(resolveApproverLabel(db, { discordId: 'nobody', discordName: 'ghost' }))
             .resolves.toBe(APPROVER_FALLBACK_LABEL);
         expect(APPROVER_FALLBACK_LABEL).toBe('Supervising Medical Examiner A.F');
+    });
+
+    it('falls back when the mapping points at nobody on the roster', async () => {
+        // discord-members can map names with no faction row (e.g. a retired
+        // supervisor): rank must come from the roster, never invented.
+        const db = fakeDb({
+            'factions/364/members': MEMBERS,
+            'autopsy-requests/discord-members': { 'retired sup': 'discord-7' },
+        });
+        await expect(resolveApproverLabel(db, { discordId: 'discord-7', discordName: 'retired' }))
+            .resolves.toBe(APPROVER_FALLBACK_LABEL);
     });
 
     it('falls back without a db (offline paths)', async () => {
