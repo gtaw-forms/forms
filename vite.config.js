@@ -58,6 +58,20 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: 'build',
       sourcemap: 'hidden',
+      // Split slow-moving vendor code out of the entry chunk: the 1.3MB
+      // single-file entry re-parsed on every cold boot (and re-downloaded on
+      // every deploy since its hash changes with app code). Vendor chunks keep
+      // stable hashes across deploys so repeat visits only fetch what changed.
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'vendor-react': ['react', 'react-dom', 'react-router-dom'],
+            'vendor-firebase': ['firebase/app', 'firebase/auth', 'firebase/database', 'firebase/functions', 'firebase/analytics'],
+            'vendor-sentry': ['@sentry/react'],
+            'vendor-ui': ['react-bootstrap', 'bootstrap', 'react-select', 'react-dropzone', '@dnd-kit/core', '@dnd-kit/sortable', 'react-leaflet', 'leaflet', 'dom-to-image'],
+          },
+        },
+      },
     },
     optimizeDeps: {
       include: [],

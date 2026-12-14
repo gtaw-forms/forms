@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Form as BootstrapForm, Button } from 'react-bootstrap';
 import { auth, database } from '../../firebase';
-import { signInWithEmailAndPassword, signOut } from "firebase/auth";
+import { signInWithEmailAndPassword, signOut, setPersistence, browserLocalPersistence } from "firebase/auth";
 import { ref, get, remove, set, push } from "firebase/database";
 
 
@@ -187,6 +187,10 @@ const AdminAuthAndActions = ({ formData: _formData, setFormData, showNotificatio
         setIsLoadingAuth(true);
         const { userAgent, timeZone } = getUserContext(); // Capture user context
         try {
+            // Email/admin login stays persistent (local). Set explicitly so a
+            // prior GTAW sign-in in this tab can't leave the Auth instance on
+            // a different persistence mode.
+            await setPersistence(auth, browserLocalPersistence);
             await signInWithEmailAndPassword(auth, email, password);
             // onAuthStateChanged will handle the success case
         } catch (err) {

@@ -38,7 +38,9 @@ export const getUserContext = () => {
 
 export const getUserOAuthIdentity = () => {
     try {
-        const userData = localStorage.getItem('gta-user-data');
+        // Sliding sessions live in localStorage; sessionStorage is a
+        // one-time migration fallback, then localStorage is canonical.
+        const userData = localStorage.getItem('gta-user-data') || sessionStorage.getItem('gta-user-data');
         if (!userData) return null;
 
         const user = JSON.parse(userData);
@@ -250,6 +252,10 @@ const SYSTEM_ERROR_PATTERNS = [
     /networkerror|failed to fetch|\bload failed\b|network request failed/i,
     /http\s*5\d\d\b/i,
     /imglink|upstream|hourly .*limit|storage limit/i,
+    // Hung-upload aborts/timeouts (map-modal 2026-12-10): the friendly
+    // client/server wording, plus the raw browser/VPS abort text in case an
+    // unmapped variant still leaks through somewhere.
+    /timed out|timeout|aborted|aborterror|image host is slow/i,
 ];
 
 export const isSystemError = (error) => {

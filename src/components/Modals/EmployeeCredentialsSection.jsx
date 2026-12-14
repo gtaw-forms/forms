@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Badge } from 'react-bootstrap';
+import { Button } from 'react-bootstrap';
 import useGtaWorldAuth from '../../hooks/useGtaWorldAuth';
-import { STORAGE_KEYS } from '../../services/gtaWorldAuth';
 import { cleanRankText } from '../../utils/textUtils';
 import { getCharacterName, getCharacterID } from '../../utils/identityUtils';
 import { useNotification } from '../../contexts/NotificationContext.jsx';
@@ -25,8 +24,6 @@ const EmployeeCredentialsSection = ({
   employeeType: _employeeType = 'coroner',
   showNotification,
   context,
-  persistEnabled: propPersistEnabled,
-  setPersistEnabled: propSetPersistEnabled,
   // Auth props passed from parent
   user: propUser,
   isAuthenticated: propIsAuthenticated,
@@ -56,12 +53,6 @@ const EmployeeCredentialsSection = ({
   const isLoading = authHook.isLoading;
 
   const [useGtawName, setUseGtawName] = useState(false);
-  const [internalPersistEnabled, setInternalPersistEnabled] = useState(() => {
-    return localStorage.getItem('phmc_gtaw_oauth_persist_enabled') !== 'false';
-  });
-
-  const persistEnabled = propPersistEnabled !== undefined ? propPersistEnabled : internalPersistEnabled;
-  const setSetPersistEnabled = propSetPersistEnabled !== undefined ? propSetPersistEnabled : setInternalPersistEnabled;
 
   const [loginLoading, setLoginLoading] = useState(false);
   const [imgError, setImgError] = useState(false);
@@ -96,25 +87,6 @@ const EmployeeCredentialsSection = ({
   useEffect(() => {
     setImgError(false);
   }, [gtawCharacterName]);
-
-  const togglePersistence = () => {
-    const newValue = !persistEnabled;
-    setSetPersistEnabled(newValue);
-    localStorage.setItem('phmc_gtaw_oauth_persist_enabled', newValue ? 'true' : 'false');
-    localStorage.setItem('seenKeepCredentialsPrompt', 'true');
-    
-    const token = sessionStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN) || localStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN);
-    if (token) {
-      if (newValue) {
-        localStorage.setItem(STORAGE_KEYS.ACCESS_TOKEN, token);
-      } else {
-        localStorage.removeItem(STORAGE_KEYS.ACCESS_TOKEN);
-      }
-    }
-    
-    const notify = showNotification || notifyFromContext;
-    notify && notify(newValue ? 'Session will persist.' : 'Session will end on close.', 'info-circle', 3000);
-  };
 
   // P1 (f) cost plan: handleRefreshFactionInfo deleted — Reload-button sync
   // double-tap removed (modal reachable only via unrouted legacy FormHandler).
@@ -196,14 +168,6 @@ const EmployeeCredentialsSection = ({
 
   return (
     <div className="employee-credentials-section">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-        {isGtaAuthenticated && (
-            <Badge bg={persistEnabled ? "success" : "secondary"} style={{ cursor: 'pointer' }} onClick={togglePersistence}>
-                {persistEnabled ? "Saved" : "Not Saved"}
-            </Badge>
-        )}
-      </div>
-
       <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: '12px', padding: '1.25rem', overflow: 'hidden' }}>
         {/* Profile Header */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1.25rem' }}>

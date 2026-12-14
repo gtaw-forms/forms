@@ -12,7 +12,9 @@ import phmcLogo from '../../assets/phmc.png';
 const LoginSplash = ({ title, message, returnPath }) => {
     const { isLoading } = useGtaWorldAuth();
 
-    // Re-evaluates on each render so it catches session data stored by OAuth callback
+    // Re-evaluates on each render so it catches session data stored by OAuth callback.
+    // Sliding sessions live in localStorage (sessionStorage read once as a
+    // migration fallback for tabs open across the upgrade).
     const hasStoredSession = !!(
         localStorage.getItem('gta-user-data') ||
         sessionStorage.getItem('gta-user-data')

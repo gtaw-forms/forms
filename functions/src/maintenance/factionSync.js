@@ -1,5 +1,5 @@
 import { db } from '../utils/firebase.js';
-import { sendWebhook } from '../utils/helpers.js';
+import { notifyBot } from '../utils/helpers.js';
 
 // The roster is fetched on the VPS, which holds the UCP session and the
 // enrolled passkey (see discord-bot/services/ucpRoster.js). The function keeps
@@ -153,7 +153,9 @@ export const syncFactionMembers = async (triggerSource = 'scheduled') => {
             await db.ref('appMetadata/factionsDataVersion').set(Date.now());
 
             console.log(`[Faction Sync] Data changed. Synced ${count} members, cache version bumped.`);
-            sendWebhook({
+            // Bot-native (2026-12-12): legacy direct-Discord sendWebhook had
+            // no URL configured and only logged FATAL — route via the bot.
+            notifyBot('admin', {
                 embeds: [{
                     title: 'Data Version Bumped',
                     description: `**Path:** \`appMetadata/factionsDataVersion\`\n**Source:** Faction Sync (${triggerSource})\n**Members:** ${count}\n**Action:** UCP member data changed`,
@@ -175,7 +177,7 @@ export const syncFactionMembers = async (triggerSource = 'scheduled') => {
 
         // 7. Notify via Webhook (Optional/Throttled)
         if (triggerSource === 'manual') {
-            await sendWebhook({
+            await notifyBot('admin', {
                 embeds: [{
                     title: "Faction Member Sync Successful",
                     description: `Synced **${count}** members from UCP.`,
@@ -190,7 +192,7 @@ export const syncFactionMembers = async (triggerSource = 'scheduled') => {
     } catch (error) {
         console.error(`[Faction Sync] Error: ${error.message}`);
         
-        await sendWebhook({
+        await notifyBot('admin', {
             embeds: [{
                 title: "Faction Member Sync FAILED",
                 description: `Error: ${error.message}`,

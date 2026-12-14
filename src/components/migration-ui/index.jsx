@@ -55,7 +55,7 @@ const REPORTS_VERSION_STORAGE_KEY = 'phmc_reportsDataVersion';
 
 export default function MigrationUI() {
   const { showNotification, removeNotification } = useNotification();
-  const { formsData, agencyDataStore, factionsData, factionListData, loadMorgueRecords } = useData();
+  const { formsData, agencyDataStore, factionsData, factionListData, loadMorgueRecords, ensureFullMorgueRecords } = useData();
   const {
     user, isAuthenticated, characterName, login, logout, swapCharacter,
     swappableCharacters, canSwapCharacters, factionData,
@@ -1004,6 +1004,7 @@ export default function MigrationUI() {
         onLoadCase={loadAutopsyCase}
         factionsData={factionsData}
         loadMorgueRecords={loadMorgueRecords}
+        ensureFullMorgueRecords={ensureFullMorgueRecords}
       />
       <LspdGuideModal open={guideOpen} onClose={closeGuide} />
     </div>

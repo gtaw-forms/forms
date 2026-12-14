@@ -46,7 +46,7 @@ const REQUESTER = {
 };
 
 const DETAILS = {
-    synopsis: 'Four bodies recovered after a shooting on Forum Drive.',
+    synopsis: 'Four bodies recovered after a shooting on Forum Drive. Units secured the scene, collected casings and two firearms, and transported every decedent to the morgue intake for examination.',
     causeDetail: 'Homicide investigation — cause and manner of death required.',
 };
 
@@ -163,10 +163,20 @@ describe('generated request survives the bot mass parser', () => {
 describe('client-side validation mirrors the parser skip rules', () => {
     it('accepts a complete batch and blocks a bodyless or unlabelled one', () => {
         const bodies = toMassRequestBodies(RECORDS);
-        expect(validateMassRequest({ incidentLabel: 'Davis Shooting', requester: REQUESTER, bodies })).toEqual([]);
-        expect(validateMassRequest({ incidentLabel: '', requester: REQUESTER, bodies })).toContain('Incident / operation name');
-        expect(validateMassRequest({ incidentLabel: 'X', requester: REQUESTER, bodies: bodies.slice(0, 1) }))
+        expect(validateMassRequest({ incidentLabel: 'Davis Shooting', requester: REQUESTER, bodies, details: DETAILS })).toEqual([]);
+        expect(validateMassRequest({ incidentLabel: '', requester: REQUESTER, bodies, details: DETAILS })).toContain('Incident / operation name');
+        expect(validateMassRequest({ incidentLabel: 'X', requester: REQUESTER, bodies: bodies.slice(0, 1), details: DETAILS }))
             .toContain('At least 2 bodies selected');
+    });
+
+    it('requires cell, a 100+ character synopsis and a reason', () => {
+        const bodies = toMassRequestBodies(RECORDS);
+        const noCell = validateMassRequest({ incidentLabel: 'X', requester: { ...REQUESTER, cell: '' }, bodies, details: DETAILS });
+        expect(noCell).toContain('Cell Number');
+        const shortSyn = validateMassRequest({ incidentLabel: 'X', requester: REQUESTER, bodies, details: { ...DETAILS, synopsis: 'Too short.' } });
+        expect(shortSyn.some((m) => /Synopsis \(min 100 characters/.test(m))).toBe(true);
+        const noReason = validateMassRequest({ incidentLabel: 'X', requester: REQUESTER, bodies, details: { ...DETAILS, causeDetail: '' } });
+        expect(noReason).toContain('Reason for Autopsy');
     });
 
     it('requires an ((OOC)) for a John/Jane Doe body only', () => {
@@ -174,7 +184,7 @@ describe('client-side validation mirrors the parser skip rules', () => {
         const doe = { ...bodies[0], decedentName: 'John Doe', oocName: '' };
         // Unseeded real IC name (seed snapshot cleared): allowed without OOC.
         const named = { ...bodies[1], decedentName: 'Ryan Kennedy', oocName: '', seededOocName: '' };
-        const problems = validateMassRequest({ incidentLabel: 'X', requester: REQUESTER, bodies: [doe, named] });
+        const problems = validateMassRequest({ incidentLabel: 'X', requester: REQUESTER, bodies: [doe, named], details: DETAILS });
         // bodies[0] is morgue-seeded (intake OOC Angel_L): the seeded-specific
         // message fires instead of the generic unidentified one (t=10507).
         expect(problems.some(p => /OOC identity from morgue intake \(#101\)/.test(p))).toBe(true);
@@ -184,7 +194,7 @@ describe('client-side validation mirrors the parser skip rules', () => {
     it('still requires an ((OOC)) for an unseeded unidentified body', () => {
         const bodies = toMassRequestBodies(RECORDS);
         const doe = { ...bodies[0], decedentName: 'John Doe', oocName: '', seededOocName: '' };
-        const problems = validateMassRequest({ incidentLabel: 'X', requester: REQUESTER, bodies: [doe] });
+        const problems = validateMassRequest({ incidentLabel: 'X', requester: REQUESTER, bodies: [doe], details: DETAILS });
         expect(problems.some(p => /unidentified decedent needs/.test(p))).toBe(true);
     });
 });

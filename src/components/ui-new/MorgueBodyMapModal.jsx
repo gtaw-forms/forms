@@ -4,7 +4,8 @@ import L from 'leaflet';
 import { ref, get, set } from 'firebase/database';
 import { database } from '../../firebase';
 import 'leaflet/dist/leaflet.css';
-import { aggregateStreetBodies, buildStreetIndex, streetAnchor, normalizeStreetName } from '../../utils/morgueStreetResolver';
+import { aggregateStreetBodies, buildStreetIndex, resolveStreet, streetAnchor, normalizeStreetName } from '../../utils/morgueStreetResolver';
+import { idbGet, idbSet } from '../../utils/idbCache';
 
 // Drawing tools only ever run for leadership / localhost; the write also goes
 // through /verified_locations, which enforces auth at the DB rules layer.
@@ -41,8 +42,28 @@ const DrawEvents = ({ active, onAddPoint, onRemoveLast, onFinish }) => {
   return null;
 };
 
-// Bubble radius scales with the square root of the count so area tracks volume
-// without a single hotspot swallowing the map.
+// Report layers overlaid on the body map. Form IDs are canonical as stored
+// (mass-ftality-test keeps its historical typo — match it exactly).
+const REPORT_LAYERS = {
+  coroner: { label: 'Coroner Reports', formIds: ['coroner-report'], color: '#58a6ff', cacheKey: 'body-map-layer-coroner' },
+  mass: { label: 'Mass Fatality events', formIds: ['mass-ftality-test'], color: '#fb7185', cacheKey: 'body-map-layer-mass' },
+};
+const LAYER_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+// Refit the viewport to every visible anchor (city-level framing follows the
+// data — no hardcoded downtown coordinates to drift stale).
+const FitViewport = ({ points, fitKey }) => {
+  const map = useMapEvents({});
+  const mapInstance = map;
+  useEffect(() => {
+    if (!fitKey || !points || points.length === 0) return;
+    try {
+      const bounds = L.latLngBounds(points.map(p => gameToMap(p.x, p.y)));
+      mapInstance.fitBounds(bounds.pad(0.15), { maxZoom: 4 });
+    } catch { /* keep current view on degenerate bounds */ }
+  }, [fitKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+};
 const radiusForCount = (count) => Math.min(46, 8 + Math.sqrt(count) * 2.6);
 const colorForCount = (count) => {
   if (count >= 150) return '#ff4d4d';

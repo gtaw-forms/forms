@@ -10,6 +10,7 @@ import { hasSyncedFactionThisSession, markFactionSyncedThisSession, clearFaction
 import { useInactivityReload } from '../hooks/useInactivityReload';
 import { useNotification } from './NotificationContext.jsx';
 import { logIdentityRefresh } from '../utils/logging';
+import { bootLog, bootNow } from '../utils/loadTiming';
 import {
     initiateGtaWorldLogin,
     handleOAuthCallback,
@@ -23,7 +24,8 @@ import {
     clearUser,
     checkFactionMembershipInDb,
     validateStoredSession,
-    tryRestoreFirebaseAuth
+    tryRestoreFirebaseAuth,
+    ensureGtawPersistence
 } from '../services/gtaWorldAuth';
 
 const GtaWorldAuthContext = createContext(null);
@@ -533,8 +535,12 @@ export const GtaWorldAuthProvider = ({ children }) => {
             // without the user having to log out and back in.
             // Non-employees are never faction members, so skip recovery entirely.
             if (user && !auth.currentUser && !isGoogleAdmin && !isStaff && !isUngatedLoginRole(user?.loginRole)) {
+                // TEMP-DEBUG: what the splash is waiting on — recovery start state.
+                bootLog('recovery', `start (storedUser=${user?.username || '?'} hasAccessToken=${!!getAccessToken()} at=${bootNow()})`);
                 console.log('[GtaWorldAuthContext] Stored session found but no Firebase auth. Attempting recovery...');
                 tryRestoreFirebaseAuth().then(restored => {
+                    // TEMP-DEBUG: recovery outcome + total wall time.
+                    bootLog('recovery', `finished (restored=${restored} at=${bootNow()})`);
                     if (restored) {
                         // Stale-data exception: faction data missing from the
                         // stored session forces a sync even if this session
@@ -582,6 +588,26 @@ export const GtaWorldAuthProvider = ({ children }) => {
         validateSession();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-gated session validation (user/isGoogleAdmin/isStaff/handleLogout intentionally omitted): adding them re-validates and risks logout on every character swap, which rebuilds the user object.
     }, [authLoading]);
+
+    // Sliding-window heartbeat: while the app is open, successful validation
+    // refreshes the 6h countdown ("any app open counts"). Only an expired
+    // window logs out — network blips return valid+warning and never log out.
+    useEffect(() => {
+        if (!user || isGoogleAdmin || isStaff || authLoading) return undefined;
+        const beat = async () => {
+            try {
+                const result = await validateStoredSession();
+                if (!result.valid && !result.warning) {
+                    handleLogout(`Your session has expired. Reason: ${result.reason}`);
+                }
+            } catch {
+                // Heartbeat must never log out on transient errors.
+            }
+        };
+        const id = setInterval(beat, 5 * 60 * 1000);
+        return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- heartbeat runs on user presence only; handleLogout intentionally omitted to keep the interval stable (it only fires on expiry, when user state is being torn down anyway).
+    }, [user, isGoogleAdmin, isStaff, authLoading]);
 
     // ── BACKGROUND IDENTITY PROFILE REFRESH ──
     // On a revisit, silently re-sync the GTAW profile so the form's
@@ -634,7 +660,7 @@ export const GtaWorldAuthProvider = ({ children }) => {
         setIdentityRefreshStatus('refreshing');
 
         triggerRefreshGtawUser({ accessToken })
-            .then((res) => {
+            .then(async (res) => {
                 if (res?.success && res.user) {
                     const refreshedUser = { ...res.user, loginRole: user.loginRole || 'employee' };
                     setUser(refreshedUser);
@@ -644,6 +670,7 @@ export const GtaWorldAuthProvider = ({ children }) => {
                     // Firebase session without requiring a full re-login.
                     if (res.firebaseCustomToken && auth.currentUser && !claimsRefreshedRef.current) {
                         claimsRefreshedRef.current = true;
+                        await ensureGtawPersistence();
                         signInWithCustomToken(auth, res.firebaseCustomToken).catch((signInErr) => {
                             console.warn('[IdentityRefresh] Custom-token refresh failed:', signInErr?.code || signInErr?.message);
                         });

@@ -176,6 +176,33 @@ export const recordContainsCK = (record) => {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
+// Browser working set (cold-boot perf, 2026-12-10)
+// ---------------------------------------------------------------------------
+// Default browser view: trailing window of death dates, not the full 7000+
+// records (~16MB). Older bodies are reached via the archive search
+// (full-history `q`) or the on-demand full fetch the Load-case matchers use.
+export const MORGUE_WINDOW_DAYS = 30;
+
+/**
+ * Normalize a loadMorgueRecords() options argument into the request shape.
+ * @param {boolean|object} [options] — true = forced full fetch; otherwise
+ *   { force?, q?, limit?, days? } (q = archive search, limit/days = window)
+ * @returns {{ force:boolean, q:string, limit:number, days:number,
+ *   isFull:boolean, key:string }} — key dedups identical in-flight requests.
+ */
+export function resolveMorgueFetch(options) {
+    const force = options === true || !!options?.force;
+    const q = typeof options?.q === 'string' ? options.q.trim() : '';
+    const limit = Number.isFinite(Number(options?.limit)) && Number(options.limit) > 0 ? Math.floor(Number(options.limit)) : 0;
+    const days = Number.isFinite(Number(options?.days)) && Number(options.days) > 0 ? Number(options.days) : 0;
+    const isFull = !q && !limit && !days;
+    const key = force
+        ? `force:${q}|${limit}|${days}`
+        : q ? `q:${q}|${limit}` : (limit || days) ? `window:${days}|${limit}` : 'full';
+    return { force, q, limit, days, isFull, key };
+}
+
+// ---------------------------------------------------------------------------
 // Freshness (Morgue Records panel)
 // ---------------------------------------------------------------------------
 // Records are transcribed from the in-game morgue by hand, roughly every two

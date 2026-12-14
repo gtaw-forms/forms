@@ -140,9 +140,11 @@ export const triggerFactionSync = onCall({
  * Replaces the direct Firebase RTDB read that was in DataContext.jsx.
  *
  * Request data:
- *   { q?: string, limit?: number }
+ *   { q?: string, limit?: number, offset?: number, days?: number }
  *     q      — search term (name, caseId, location)
  *     limit  — max records to return (default 100, max 500)
+ *     offset — skip the first N records (newest-first paging, default 0)
+ *     days   — only records with a death date in the trailing N days
  */
 export const getMorgueRecords = onCall({
     region: "europe-west2",
@@ -172,10 +174,12 @@ export const getMorgueRecords = onCall({
         throw new functions.https.HttpsError('internal', 'Server configuration error.');
     }
 
-    const { q, limit } = request.data || {};
+    const { q, limit, offset, days } = request.data || {};
     const params = new URLSearchParams();
     if (q) params.set('q', q);
     if (limit) params.set('limit', String(limit));
+    if (offset) params.set('offset', String(offset));
+    if (days) params.set('days', String(days));
     params.set('source', 'FirebaseFunction');
 
     const url = `${MORGUE_API_URL}/api/morgue?${params.toString()}`;
@@ -199,7 +203,7 @@ export const getMorgueRecords = onCall({
         // eslint-disable-next-line no-control-regex -- strips control chars from untrusted search term before logging (log-injection defense)
         const safeQ = String(q || '').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 80);
         const count = Array.isArray(data?.records) ? data.records.length : 0;
-        console.log(`[getMorgueRecords] uid=${request.auth.uid} character="${via['x-phmc-requester-character']}" oauth="${via['x-phmc-requester-oauth']}" q="${safeQ}" limit=${limit || '-'} -> ${count} records (${Date.now() - t0}ms)`);
+        console.log(`[getMorgueRecords] uid=${request.auth.uid} character="${via['x-phmc-requester-character']}" oauth="${via['x-phmc-requester-oauth']}" q="${safeQ}" limit=${limit || '-'} offset=${offset || 0} days=${days || '-'} -> ${count} records (${Date.now() - t0}ms)`);
         return data;
     } catch (err) {
         if (err instanceof functions.https.HttpsError) throw err;

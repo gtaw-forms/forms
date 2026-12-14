@@ -121,7 +121,7 @@ const buildAssignmentEntries = (data) => {
     return list;
 };
 
-const AssignedAutopsiesModal = ({ show, onClose, onLoadCase, factionsData, loadMorgueRecords }) => {
+const AssignedAutopsiesModal = ({ show, onClose, onLoadCase, factionsData, loadMorgueRecords, ensureFullMorgueRecords }) => {
     const [assignments, setAssignments] = useState([]);
     const [rotationList, setRotationList] = useState([]);
     const [rotationPosition, setRotationPosition] = useState(0);
@@ -254,12 +254,15 @@ const AssignedAutopsiesModal = ({ show, onClose, onLoadCase, factionsData, loadM
     };
 
     // ── Morgue-match monitor ──
-    // Pushes every Load attempt (hit AND miss) to `morgueMatchLogs/` — the VPS
-    // bot watches that node (services/morgueMatchLogger.js, same pattern as
-    // deployNotifier) and posts the embed to the bot-spam channel with its own
-    // client. No webhook URLs anywhere. Fire-and-forget: monitoring must never
-    // break or delay the Load itself. Skipped on localhost (mock records).
-    const logMorgueMatchToSpam = ({ entry, ranked, bestMatch, bestScore, loaded }) => {
+    // Pushes every Load attempt (hit, miss AND error) to `morgueMatchLogs/` —
+    // the VPS bot watches that node (services/morgueMatchLogger.js, same
+    // pattern as deployNotifier) and posts the embed to the bot-spam channel
+    // with its own client. No webhook URLs anywhere. Fire-and-forget:
+    // monitoring must never break or delay the Load itself. Skipped on
+    // localhost (mock records). The catch path logs too (loaded:false +
+    // error): a silent fetch failure otherwise leaves no trace at all —
+    // exactly how Sadie Voss's 2026-12-12 Load went unlogged.
+    const logMorgueMatchToSpam = ({ entry, ranked, bestMatch, bestScore, loaded, error }) => {
         try {
             if (typeof window !== 'undefined' && window.location.hostname === 'localhost') return;
             const clamp = (v, max = 200) => String(v ?? '').slice(0, max);
@@ -272,7 +275,8 @@ const AssignedAutopsiesModal = ({ show, onClose, onLoadCase, factionsData, loadM
                 createdAt: Date.now(),
                 loaded,
                 bestScore,
-                tie: ranked.length > 1 && ranked[0].score === ranked[1].score,
+                error: error ? clamp(error, 200) : null,
+                tie: (ranked || []).length > 1 && ranked[0].score === ranked[1].score,
                 loadedBy: {
                     username: clamp(ident.username, 80),
                     characterName: clamp(ident.characterName, 80),
@@ -297,7 +301,7 @@ const AssignedAutopsiesModal = ({ show, onClose, onLoadCase, factionsData, loadM
                     location: clamp(bestMatch.location, 120),
                     timeOfDeath: clamp(bestMatch.timeOfDeath, 60),
                 } : null,
-                candidates: ranked.slice(0, 5).map(r => {
+                candidates: (ranked || []).slice(0, 5).map(r => {
                     const key = String(r.rec.caseId ?? r.rec.firebaseKey ?? '');
                     return {
                         caseId: clamp(r.rec.caseId ?? r.rec.firebaseKey, 30),
@@ -314,9 +318,12 @@ const AssignedAutopsiesModal = ({ show, onClose, onLoadCase, factionsData, loadM
         setLoadingCase(entry.id);
         setMorgueErrors(prev => { const n = new Set(prev); n.delete(entry.id); return n; });
         try {
+            // Load-case matching scores every record, so it needs the full
+            // history even when the browser only holds the trailing window.
+            const loadFull = ensureFullMorgueRecords || loadMorgueRecords;
             const result = isLocalHost
                 ? { records: mockMorgueRecords }
-                : await loadMorgueRecords();
+                : await loadFull();
             const records = result?.records || (Array.isArray(result) ? result : Object.values(result || {}));
             // The VPS API returns newest-first, but DataContext re-keys records into a
             // plain object by numeric caseId — and Object.values() iterates integer-like
@@ -431,6 +438,9 @@ const AssignedAutopsiesModal = ({ show, onClose, onLoadCase, factionsData, loadM
             }
         } catch (err) {
             console.error('[AssignedModal] Error loading morgue records:', err);
+            // Log the failure too — a fetch throw otherwise leaves no
+            // morgueMatchLogs node and no embed at all.
+            logMorgueMatchToSpam({ entry, ranked: [], bestMatch: null, bestScore: 0, loaded: false, error: err?.message || String(err) });
             setMorgueErrors(prev => new Set(prev).add(entry.id));
         } finally { setLoadingCase(null); }
     };

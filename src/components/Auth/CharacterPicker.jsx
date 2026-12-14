@@ -8,6 +8,9 @@ import {
     getCurrentUser,
     getAccessToken,
     storeUser,
+    ensureGtawPersistence,
+    touchSessionActivity,
+    STORAGE_KEYS,
 } from '../../services/gtaWorldAuth';
 import {
     triggerCheckOwnCharacters,
@@ -152,6 +155,7 @@ const CharacterPicker = () => {
             if (!accessToken) throw new Error('Session expired — please sign in again.');
             const res = await triggerFinalizeCharacterSelection({ accessToken, characterId: charId });
             if (!res?.firebaseCustomToken) throw new Error('Session could not be started — please try again.');
+            await ensureGtawPersistence();
             await signInWithCustomToken(auth, res.firebaseCustomToken);
 
             const pickedName = res.character?.characterName
@@ -170,6 +174,12 @@ const CharacterPicker = () => {
                 allFactionCharacters: res.allFactionCharacters || [],
             };
             storeUser(updatedUser);
+            // The token lives only in memory/session up to this point and
+            // storeUser sweeps session copies — persist it for the sliding
+            // window or every restore/refresh (and the 6h heartbeat) fails
+            // for lack of a token and the session is dropped on reload.
+            try { localStorage.setItem(STORAGE_KEYS.ACCESS_TOKEN, accessToken); } catch { /* best effort */ }
+            touchSessionActivity();
             try {
                 localStorage.setItem(LAST_CHARACTER_KEY, JSON.stringify({
                     id: charId, name: pickedName, at: new Date().toISOString(),

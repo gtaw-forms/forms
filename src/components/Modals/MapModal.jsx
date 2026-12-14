@@ -3,7 +3,7 @@ import { Button, Form, ListGroup, InputGroup, Spinner } from 'react-bootstrap';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMapEvents, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import { captureMapScreenshot } from '../../utils/mapImageUploadUtils';
-import { useImageUpload } from '../../hooks/useImageUpload';
+import { uploadDataUrlToImgLink } from '../../utils/imageUploadUtils';
 import 'leaflet/dist/leaflet.css';
 import { ref, get } from 'firebase/database';
 
@@ -128,7 +128,24 @@ const MapModal = ({ show, onHide, onSelect, initialQuery='', setIsUploadingMapIm
     const hasConfirmedRef = useRef(false);
 
     const { showNotification } = useNotification();
-    const { handleImageUpload } = useImageUpload(showNotification, null);
+
+    // Map screenshots upload directly (not via useImageUpload): the location
+    // is still saved as text when the upload fails, with ONE toast naming
+    // what happened — the shared hook's generic "Upload failed!" plus a
+    // fallback save left users unsure whether the location was kept
+    // (2026-12-10: 45s hang on a slow ImgLink upstream, then an error).
+    const uploadMapScreenshot = async (dataUrl) => {
+        if (!dataUrl) return null;
+        try {
+            const uploaded = await uploadDataUrlToImgLink(dataUrl);
+            return uploaded?.url || null;
+        } catch (uploadErr) {
+            // Already reported once at the util layer (Sentry + Discord for
+            // system errors). Tell the user the location is still saved.
+            showNotification(`Map image upload failed (${uploadErr.message}) — location saved without a screenshot.`, "warning");
+            return null;
+        }
+    };
 
     const isMassFatality = useMemo(() => {
         return selectedForm?.id === 'mass-fatality' || 
@@ -348,8 +365,7 @@ const MapModal = ({ show, onHide, onSelect, initialQuery='', setIsUploadingMapIm
                 console.warn("Screenshot failed, falling back to text:", error);
                 showNotification("Screenshot capture failed, using text-only location.", "warning");
             }
-            const result = await handleImageUpload(dataUrl);
-            const sU = result?.[0]?.url;
+            const sU = await uploadMapScreenshot(dataUrl);
 
             // Resolve all marker names and count frequencies
             const counts = {};
@@ -412,8 +428,7 @@ const MapModal = ({ show, onHide, onSelect, initialQuery='', setIsUploadingMapIm
                 console.warn("Screenshot failed, falling back to text:", error);
                 showNotification("Screenshot capture failed, using text-only location.", "warning");
             }
-            const result = await handleImageUpload(dataUrl);
-            const sU = result?.[0]?.url;
+            const sU = await uploadMapScreenshot(dataUrl);
             const fN = sU ? `[url=${sU}]${name}[/url]` : name;
             if (onSelect) onSelect({ name: fN, rawName: name, gameX: parseFloat(marker.gameX), gameY: parseFloat(marker.gameY), screenshot: sU, isFromMap: true });
             onHide();

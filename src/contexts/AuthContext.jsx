@@ -1,8 +1,9 @@
 import React, { createContext, useState, useContext, useEffect, useMemo } from 'react';
 import { auth } from '../firebase';
 import { getIdTokenResult } from 'firebase/auth';
+import { enforceSessionMigration } from '../services/gtaWorldAuth';
 import * as Sentry from '@sentry/react';
-import { loadMark } from '../utils/loadTiming';
+import { loadMark, bootLog } from '../utils/loadTiming';
 
 const AuthContext = createContext(null);
 
@@ -14,6 +15,13 @@ export const AuthProvider = ({ children }) => {
     useEffect(() => {
         const unsubscribe = auth.onAuthStateChanged(async (firebaseUser) => {
             setIsLoading(true);
+            // One-time migration to session-scoped logins: a restored
+            // pre-change GTAW session signs out here (once per browser).
+            // The signOut re-fires this handler with null — handled below.
+            if (firebaseUser && await enforceSessionMigration(firebaseUser)) {
+                setIsLoading(false);
+                return;
+            }
             if (firebaseUser) {
                 try {
                     const tokenResult = await getIdTokenResult(firebaseUser);
@@ -38,6 +46,9 @@ export const AuthProvider = ({ children }) => {
             setIsLoading(false);
             // Localhost-only harness mark: the end of Firebase Auth's
             // persisted-session restore (the read that gates the whole UI).
+            // TEMP-DEBUG: bootLog states WHAT resolved it, so a slow restore
+            // shows whether IndexedDB finally delivered or sign-in won the race.
+            bootLog('firebase-auth', `onAuthStateChanged fired (user=${firebaseUser ? firebaseUser.uid : 'null'})`);
             loadMark('auth-resolved');
         });
         return unsubscribe;

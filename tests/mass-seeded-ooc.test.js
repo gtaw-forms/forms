@@ -23,7 +23,11 @@ const morgueRecord = (over = {}) => ({
   ...over,
 });
 
-const baseRequester = { name: 'Julia Miura', rank: 'Detective', dept: 'LSSD - Major Crimes Bureau', agencyForum: 'LSSD', forumAccountUrl: 'https://x.test/u/1' };
+const baseRequester = { name: 'Julia Miura', rank: 'Detective', dept: 'LSSD - Major Crimes Bureau', agencyForum: 'LSSD', forumAccountUrl: 'https://x.test/u/1', cell: '555-0100' };
+const baseDetails = {
+    synopsis: 'Two decedents recovered from the scene on Vespucci Blvd. Units secured the area, documented evidence, and transported both bodies to the morgue intake for examination.',
+    causeDetail: 'Homicide investigation — formal autopsy required for court.',
+};
 
 describe('toMassRequestBody keeps the intake OOC snapshot', () => {
   it('splits Unknown (( OOC )) into name + ooc and snapshots the seed', () => {
@@ -78,7 +82,7 @@ describe('validateMassRequestBody guards the seeded OOC', () => {
       { ...toMassRequestBody(morgueRecord()), decedentName: 'Anthony Sorrentino', oocName: '' },
       toMassRequestBody(morgueRecord({ firebaseKey: '86846', caseId: '86846', name: 'Unknown (( Charles Gaeta ))' })),
     ];
-    const missing = validateMassRequest({ incidentLabel: 'Test', requester: baseRequester, bodies });
+    const missing = validateMassRequest({ incidentLabel: 'Test', requester: baseRequester, bodies, details: baseDetails });
     expect(missing.some((m) => m.startsWith('Body 1:') && /OOC identity/.test(m))).toBe(true);
     expect(missing.some((m) => m.startsWith('Body 2:'))).toBe(false);
   });

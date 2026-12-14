@@ -8,6 +8,10 @@ import useGtaWorldAuth from '../hooks/useGtaWorldAuth';
 import { triggerGetMorgueRecords, triggerGetFormsData } from '../services/firebaseFunctions';
 import { isStagingMode, resolveStagingPath, resolveVersionKey } from '../utils/stagingPath';
 import { idbGet, idbSet } from '../utils/idbCache';
+import { MORGUE_WINDOW_DAYS, resolveMorgueFetch } from '../utils/morgue';
+export { MORGUE_WINDOW_DAYS };
+import { shouldPurgeStaleLocalStorageKey } from '../utils/staleKeys';
+import { bootLog } from '../utils/loadTiming'; // TEMP-DEBUG (2026-12-10)
 
 // Cache versions below this threshold are considered dead/broken and force a fresh fetch.
 // Bump this after fixing cache-corruption bugs to invalidate all stale client caches.
@@ -27,6 +31,9 @@ const CACHE_SEGMENTS = {
 // Define segments that should not be cached in localStorage
 // morgue-records uses IndexedDB (too large for 5MB localStorage quota)
 const EXCLUDED_FROM_CACHE = ['savedReports', 'morgue-records'];
+
+// NOTE: the trailing-window size lives in utils/morgue.js
+// (MORGUE_WINDOW_DAYS, re-exported above) so all call sites agree.
 
 // ── Staging Mode ──
 // Resolves forms → forms_staging via the shared stagingPath utility.
@@ -63,6 +70,12 @@ export const DataProvider = ({ children }) => {
     const [agencyDataStore, setAgencyDataStore] = useState({});
     const [selectOptions, setSelectOptions] = useState({});
     const [morgueRecords, setMorgueRecords] = useState([]);
+    const [morgueScope, setMorgueScope] = useState(null); // null | { type: 'full'|'window'|'archive', total?, query? }
+    const morgueScopeRef = useRef(null);
+    const setMorgueScopeAndRef = (scope) => {
+        morgueScopeRef.current = scope;
+        setMorgueScope(scope);
+    };
     const [isLoadingData, setIsLoadingData] = useState(true);
   const [morgueLoading, setMorgueLoading] = useState(false);
     const [pendingRefreshInfo, setPendingRefreshInfo] = useState(null);
@@ -382,26 +395,36 @@ export const DataProvider = ({ children }) => {
     // path (the panel's refresh control): it drops the in-memory/IndexedDB
     // short-circuit so the user actually gets fresh rows instead of the cache.
     const loadMorgueRecords = useCallback(async (options = {}) => {
-        const force = options === true || options?.force === true;
+        // Request shapes (see utils/morgue.js resolveMorgueFetch):
+        //   no q/limit/days → FULL fetch (matchers, admin, explicit refresh).
+        //     IDB fast path applies; version stamped; scope = full.
+        //   { limit } (no q) → trailing window (default browser view).
+        //   { q } → archive search across full history (optionally capped).
+        // Windowed/archive fetches never touch the versioned IDB cache.
+        // See utils/morgue.js resolveMorgueFetch for the request-shape contract.
+        const { force, q, limit, days, isFull, key: dedupKey } = resolveMorgueFetch(options);
         // Read the latest deps at call time (see ref note above).
         const { updateCacheSegment } = morgueLoaderDepsRef.current;
-        // In-flight dedup: concurrent callers (auth init + sidebar + autopsy modal)
-        // share one fetch instead of each firing a fresh Cloud Function call.
-        if (morgueFetchInFlightRef.current) return morgueFetchInFlightRef.current;
+        // In-flight dedup per identical request (auth init + sidebar + autopsy
+        // modal share one fetch); different shapes fetch in parallel rather
+        // than one caller inheriting another caller's window.
+        const inFlight = morgueFetchInFlightRef.current;
+        if (inFlight && inFlight.key === dedupKey) return inFlight.promise;
         setMorgueLoading(true);
-        morgueFetchInFlightRef.current = (async () => {
+        const runFetch = (async () => {
         setMorgueRecordsError(null); // Clear any previous error
         if (force) morgueRecordsLoadedRef.current = false;
 
-        // Already loaded — return cached data
-        if (morgueRecordsLoadedRef.current && dataCache.current[CACHE_SEGMENTS.MORGUE_RECORDS]) {
+        // Already loaded — return cached data (full-scope only: a windowed
+        // working set must not satisfy a later full request).
+        if (isFull && !force && morgueScopeRef.current?.type === 'full' && morgueRecordsLoadedRef.current && dataCache.current[CACHE_SEGMENTS.MORGUE_RECORDS]) {
             return dataCache.current[CACHE_SEGMENTS.MORGUE_RECORDS];
         }
 
         const segment = CACHE_SEGMENTS.MORGUE_RECORDS;
 
-        // Try loading from IndexedDB cache first (supports large data, unlike localStorage)
-        if (!morgueRecordsLoadedRef.current && !force) {
+        // Try loading from IndexedDB cache first (supports large data, unlike localStorage) — full fetches only.
+        if (isFull && !morgueRecordsLoadedRef.current && !force) {
             try {
                 const idbData = await idbGet('morgue-records');
                 if (idbData && idbData.data && idbData.version) {
@@ -410,9 +433,10 @@ export const DataProvider = ({ children }) => {
                         dataCache.current[segment] = idbData.data;
                         const morgueAsList = Object.keys(idbData.data).map(key => ({ ...idbData.data[key], firebaseKey: key }));
                         setMorgueRecords(morgueAsList);
+                        setMorgueScopeAndRef({ type: 'full', total: morgueAsList.length });
                         morgueRecordsLoadedRef.current = true;
                         const cacheSizeKB = (JSON.stringify(idbData.data).length / 1024).toFixed(2);
-                        console.debug(`[DataContext] Loaded morgue records from IndexedDB (${cacheSizeKB} KB)`);
+                        console.debug(`[DataContext] Loaded morgue records from IndexedDB (${cacheSizeKB} KB) — cached at v${idbData.version}`);
                         return idbData.data;
                     }
                 }
@@ -439,7 +463,11 @@ export const DataProvider = ({ children }) => {
                 }
                 result = await res.json();
             } else {
-                result = await triggerGetMorgueRecords();  // no limit — VPS returns all records
+                const params = {};
+                if (q) params.q = q;
+                if (limit) params.limit = limit;
+                if (days) params.days = days;
+                result = await triggerGetMorgueRecords(params);
             }
 
             // Convert the records array back to the Firebase-style object for the cache layer
@@ -450,28 +478,48 @@ export const DataProvider = ({ children }) => {
                 });
             }
 
+            const total = (typeof result?.total === 'number' && result.total >= 0) ? result.total : Object.keys(data).length;
+
             if (Object.keys(data).length > 0) {
-                // Update the local version from the API response
-                const version = result.morgueDataVersion;
-                if (version) {
-                    localStorage.setItem('morgueDataVersion', String(version));
+                // Full fetches own the versioned IDB cache; windowed/archive
+                // fetches are transient views and must not stamp the version.
+                if (isFull) {
+                    const version = result.morgueDataVersion;
+                    if (version) {
+                        localStorage.setItem('morgueDataVersion', String(version));
+                    }
+
+                    // Save to IndexedDB for persistent cache (much larger quota than localStorage)
+                    try {
+                        await idbSet('morgue-records', { data, version, cachedAt: Date.now() });
+                    } catch (idbErr) {
+                        console.warn('[DataContext] Failed to save morgue cache to IndexedDB:', idbErr.message);
+                    }
+                    setMorgueScopeAndRef({ type: 'full', total });
+                } else if (q) {
+                    setMorgueScopeAndRef({ type: 'archive', q, total, limit: limit || null });
+                } else {
+                    setMorgueScopeAndRef({ type: 'window', days: days || null, limit: limit || null, total });
                 }
 
-                // Save to IndexedDB for persistent cache (much larger quota than localStorage)
-                try {
-                    await idbSet('morgue-records', { data, version, cachedAt: Date.now() });
-                } catch (idbErr) {
-                    console.warn('[DataContext] Failed to save morgue cache to IndexedDB:', idbErr.message);
-                }
-
-                const segmentSize = (JSON.stringify(data).length / 1024).toFixed(2);
                 await updateCacheSegment(CACHE_SEGMENTS.MORGUE_RECORDS, data);
                 morgueRecordsLoadedRef.current = true;
-                console.debug(`[DataContext] Fetched morgue records from VPS API via Cloud Function (${segmentSize} KB) — cached to IndexedDB`);
+                const morgueAsList = Object.keys(data).map(key => ({ ...data[key], firebaseKey: key }));
+                setMorgueRecords(morgueAsList);
+                // NOTE: no JSON.stringify size probe here — stringifying the
+                // whole multi-MB set just for a log line is a main-thread hit.
+                console.debug(`[DataContext] Fetched morgue records via Cloud Function (${Object.keys(data).length} of ${total} records, scope=${morgueScopeRef.current?.type})`);
 
                 return data;
             } else {
                 console.warn('[DataContext] Morgue records API returned empty.');
+                if (q) {
+                    // Archive search with no matches: show the empty result,
+                    // not the stale working set.
+                    setMorgueScopeAndRef({ type: 'archive', q, total: 0, limit: limit || null });
+                    dataCache.current[CACHE_SEGMENTS.MORGUE_RECORDS] = {};
+                    setMorgueRecords([]);
+                }
                 morgueRecordsLoadedRef.current = true;
                 return null;
             }
@@ -490,9 +538,26 @@ export const DataProvider = ({ children }) => {
 
             return null;
         }
-        })().finally(() => { morgueFetchInFlightRef.current = null; setMorgueLoading(false); });
-        return morgueFetchInFlightRef.current;
+        })();
+        morgueFetchInFlightRef.current = { key: dedupKey, promise: runFetch };
+        const releaseInFlight = () => {
+            if (morgueFetchInFlightRef.current?.promise === runFetch) morgueFetchInFlightRef.current = null;
+            setMorgueLoading(false);
+        };
+        runFetch.then(releaseInFlight, releaseInFlight);
+        return runFetch;
     }, []);
+
+    /**
+     * Ensure the working set is the FULL history (for Load-case matching,
+     * which scores every record). No-op when the full set is already loaded.
+     */
+    const ensureFullMorgueRecords = useCallback(async () => {
+        if (morgueScopeRef.current?.type === 'full' && dataCache.current[CACHE_SEGMENTS.MORGUE_RECORDS]) {
+            return dataCache.current[CACHE_SEGMENTS.MORGUE_RECORDS];
+        }
+        return loadMorgueRecords();
+    }, [loadMorgueRecords]);
 
     // Remove a single morgue record from in-memory cache + state (no re-fetch)
     const removeMorgueRecord = useCallback((caseId) => {
@@ -754,6 +819,49 @@ export const DataProvider = ({ children }) => {
         isAuthenticated, user
     ]);
 
+    // One-shot background Firebase settle watcher (2026-12-12): the boot
+    // load below is cache-first and never blocks on Firebase, so when the
+    // Firebase session lands late (slow persistence/network) this does the
+    // server refresh + listener attach the boot path skipped. Defined AFTER
+    // loadData — its dep array reads loadData at render time, and anything
+    // earlier throws TDZ (2026-12-12 localhost crash). Runs at most once per
+    // mount; a 30s backstop unsubscribes (version listeners keep eventual
+    // consistency after that).
+    const firebaseBgRefreshRef = useRef(false);
+    const watchForFirebaseSettle = useCallback(() => {
+        if (firebaseBgRefreshRef.current) return;
+        firebaseBgRefreshRef.current = true;
+        bootLog('datacontext', 'background Firebase settle watch started');
+        let done = false;
+        let unsub = () => {};
+        const finish = () => {
+            if (done) return;
+            done = true;
+            try { unsub(); } catch { /* ignore */ }
+        };
+        const backstop = setTimeout(() => {
+            finish();
+            bootLog('datacontext', 'background Firebase settle watch timed out (30s)');
+        }, 30000);
+        try {
+            unsub = auth.onAuthStateChanged((fbUser) => {
+                if (!fbUser) return;
+                clearTimeout(backstop);
+                finish();
+                bootLog('datacontext', 'Firebase arrived late — server refresh + listeners');
+                dataInitializedRef.current = false;
+                setDataLoaded(false);
+                setIsLoadingData(true);
+                loadData(true).then(() => {
+                    setupFirebaseListeners();
+                });
+            });
+        } catch {
+            clearTimeout(backstop);
+            finish();
+        }
+    }, [loadData, setupFirebaseListeners]);
+
 
     const cleanupCache = useCallback(() => {
         // Remove old static versioned cache keys only (v1.x, v1.x, etc.)
@@ -875,19 +983,33 @@ export const DataProvider = ({ children }) => {
                     }
 
                     // Set ref to true immediately to prevent re-entry from StrictMode's double invocation
-                    dataInitializedRef.current = true; 
+                    dataInitializedRef.current = true;
                     console.log('[DataContext] Starting DataContext initialization (first useEffect invocation)...');
-        
+
+                    // Cache-first boot (2026-12-12): the localStorage cache needs no
+                    // auth, so it loads immediately and the UI renders without
+                    // waiting for Firebase. Server reads without a Firebase
+                    // token fail closed per-segment (warn, not fatal); the
+                    // background settle-refresh below re-pulls from the server
+                    // and (re)attaches listeners once Firebase lands. The old
+                    // 8s blocking wait here held first paint behind exactly
+                    // the stall users reported (26s Firefox, 2026-12-12).
+                    if (isAuthenticated && !auth.currentUser) {
+                        bootLog('datacontext', `cache-first (isAuthenticated=${isAuthenticated}); Firebase refresh in background`);
+                    }
+
                     try {
                         // Clear stale localStorage BEFORE loading data or attaching listeners
                         // This prevents quota errors from Firebase persistence filling up the cache
                         cleanupCache();
-                        // Also clear stale Firebase persistence keys that accumulate over time
+                        // Also clear stale Firebase persistence keys that accumulate over time.
+                        // Allowlist only (see utils/staleKeys): never touch
+                        // firebase:authUser:* — that IS the login session.
                         try {
                             const staleKeys = [];
                             for (let i = 0; i < localStorage.length; i++) {
                                 const key = localStorage.key(i);
-                                if (key && (key.startsWith('firebase:') || key.startsWith('cache_data_undefined'))) {
+                                if (shouldPurgeStaleLocalStorageKey(key)) {
                                     staleKeys.push(key);
                                 }
                             }
@@ -898,14 +1020,25 @@ export const DataProvider = ({ children }) => {
                         } catch { /* best effort */ }
 
                         // loadData handles internal caching logic (memory/localStorage/Firebase fetch)
+                        // TEMP-DEBUG: data-load leg of the splash window.
+                        bootLog('datacontext', 'loadData start');
                         await loadData();
+                        bootLog('datacontext', 'loadData done');
                         if (isMounted) {
-                            // Only attach real-time listeners if authenticated in production
-                            // Localhost bypasses this so devs can test with cached Firebase auth
-                            if (isAuthenticated || window.location.hostname === 'localhost') {
+                            // Listeners need a Firebase token (root.read = auth != null):
+                            // attaching them with auth.currentUser null creates
+                            // dead permission-denied listens. Localhost keeps
+                            // the bypass so devs can test with cached auth.
+                            // A background one-shot below (re)attaches + does
+                            // a server refresh once Firebase lands late.
+                            if ((isAuthenticated && auth.currentUser) || window.location.hostname === 'localhost') {
                                 console.log('[DataContext] Data load complete. Setting up Firebase listeners.');
                                 sessionStorage.setItem('dataContextInitialized', 'true');
                                 setupFirebaseListeners();
+                            } else if (isAuthenticated && !auth.currentUser) {
+                                console.log('[DataContext] Firebase not ready — listeners deferred to background settle-refresh.');
+                                sessionStorage.setItem('dataContextInitialized', 'true');
+                                watchForFirebaseSettle();
                             } else {
                                 console.log('[DataContext] Data load skipped (not authenticated). Firebase listeners not attached.');
                                 sessionStorage.setItem('dataContextInitialized', 'true');
@@ -928,7 +1061,7 @@ export const DataProvider = ({ children }) => {
                     firebaseListeners.current = {};
                 };
             // eslint-disable-next-line react-hooks/exhaustive-deps -- isAuthenticated intentionally omitted: mount-once init guarded by dataInitializedRef; auth transitions are handled by the retry effect below, adding it would unsubscribe live listeners then early-return without re-attaching.
-            }, [loadData, setupFirebaseListeners, cleanupCache]); // Dependencies: ensure these useCallback functions are stable        // DEPRICATED - USE IN VERY LIMITED APPLICATIONS
+            }, [loadData, setupFirebaseListeners, cleanupCache, watchForFirebaseSettle]); // Dependencies: ensure these useCallback functions are stable        // DEPRICATED - USE IN VERY LIMITED APPLICATIONS
 
         // Retry data loading when auth state changes (e.g. user logs in after initial load failed)
         const prevAuthRef = useRef(isAuthenticated);
@@ -1022,7 +1155,9 @@ isLoadingData,
         lsccData,
         morgueRecords,
         morgueRecordsError,
+        morgueScope,
         loadMorgueRecords,
+        ensureFullMorgueRecords,
         removeMorgueRecord,
         hasFirebaseError,
     };

@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import GtaWorldLoginButton from './GtaWorldLoginButton';
 import gtawLogo from '../../assets/gtaw-logo.png';
+import { prewarmLoginConfig } from '../../services/gtaWorldAuth';
 
 /**
  * LoginV2 — the login entry screen (the legacy /login page was removed
@@ -13,6 +14,10 @@ import gtawLogo from '../../assets/gtaw-logo.png';
 const LoginV2 = () => {
     const [error, setError] = useState('');
     const navigate = useNavigate();
+
+    // Pre-warm the OAuth client ID while the user reads the screen, so the
+    // login click does not pay a cold callable round-trip on wiped caches.
+    useEffect(() => { prewarmLoginConfig(); }, []);
 
     return (
         <div style={styles.page}>

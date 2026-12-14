@@ -29,7 +29,7 @@ import { hasSeenLspdGuide, markLspdGuideSeen } from '../migration-ui/lspdGuide';
 import { buildShortReportUrl } from '../report-share/shareLink';
 import { normalizeRecipients, validateRecipients } from '../../utils/recipients';
 import { CK_OPINION_MIN_MORE_THAN, ckOpinionProblem } from '../../utils/autopsyOpinion';
-import { loadMark, loadSummary } from '../../utils/loadTiming';
+import { loadMark, loadSummary, bootLog } from '../../utils/loadTiming';
 import TimeDisplay from './TimeDisplay';
 import ServiceStatusTicker from './ServiceStatusTicker';
 import BusinessCardModal from '../UI/BusinessCard';
@@ -105,7 +105,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
     try { localStorage.setItem('phmc_panel_collapsed', panelCollapsed ? '1' : '0'); } catch { /* ignore */ }
   }, [panelCollapsed]);
 
-  const { formsData, morgueRecords, isLoadingData, morgueLoading, loadMorgueRecords, factionsData, agencyDataStore, selectOptions: dataContextSelectOptions, factionListData } = useData();
+  const { formsData, morgueRecords, isLoadingData, morgueLoading, morgueScope, loadMorgueRecords, ensureFullMorgueRecords, factionsData, agencyDataStore, selectOptions: dataContextSelectOptions, factionListData } = useData();
   const { user: realUser, isAuthenticated: realIsAuthenticated, characterName, swappableCharacters, factionData, isPhmcMember: realIsPhmcMember, accessLevel: realAccessLevel, logout, swapCharacter, canSwapCharacters, isLoading: authLoading, credentialsLoading, identityRefreshStatus } = useGtaWorldAuth();
 
   // ── Initial auth check — show loader until auth is fully resolved ──
@@ -127,8 +127,8 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
   // Latest auth state, readable from the fallback timer when it fires — the
   // effect closure captures stale values, so a long OAuth flow would otherwise
   // be misread as "still idle" and the sign-in buttons would reappear.
-  const authStateRef = useRef({ authLoading, realIsAuthenticated, credentialsLoading });
-  authStateRef.current = { authLoading, realIsAuthenticated, credentialsLoading };
+  const authStateRef = useRef({ authLoading, authChecking, realIsAuthenticated, credentialsLoading });
+  authStateRef.current = { authLoading, authChecking, realIsAuthenticated, credentialsLoading };
 
   useEffect(() => {
     if (authFinalized.current) {
@@ -146,6 +146,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
       authFinalized.current = true;
       consumeLogoutFlag();
       console.log('[Auth] Finalized (authenticated):', { user: realUser?.username, characterName, rank: factionData?.rank });
+      bootLog('splash-reason', 'authChecking END — finalized authenticated');
       setAuthChecking(false);
     } else if (!authLoading && !credentialsLoading && !realIsAuthenticated) {
       const t = setTimeout(() => {
@@ -175,38 +176,61 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
   };
 
   // ── Auth watchdog — never block the whole app behind a stalled restore ──
-  // Firebase Auth's restore reads IndexedDB. When that read is slow (Firefox
-  // served it at ~1 op/s in the 2026-12-01 profile, docs/firefox-boot-stall-2026-12-01.md),
-  // authLoading stays true for seconds and the splash never clears. After the
-  // deadline we stop blocking and render the login screen with Login disabled,
-  // so the user is not staring at a spinner — the restore still completes in
-  // the background and takes over if it succeeds.
+  // Firebase Auth's restore reads IndexedDB, and its sign-in POST can sit
+  // queued in the browser (Firefox held cloudfunctions.net 10–19 s and
+  // identitytoolkit ~10 s on 2026-12-10 while every other host flowed).
+  // Either stall leaves authLoading false (stored session) with authChecking
+  // true indefinitely — the old `authLoading`-only guard never fired and the
+  // spinner ran the full stall. After the deadline we stop blocking and
+  // render the login screen with Login disabled, so the user is not staring
+  // at a spinner — the restore still completes in the background and takes
+  // over if it succeeds. The 3 s deadline (was 1 s) keeps healthy browsers
+  // — which resolve in well under a second — from ever seeing the fallback.
   //
   // Deliberately does NOT set authFinalized: the normal effect above must still
   // be able to finalize authenticated once auth resolves.
   useEffect(() => {
-    if (!authLoading || authFinalized.current) return;
+    if ((!authLoading && !authChecking) || authFinalized.current) return;
     const t = setTimeout(() => {
       const latest = authStateRef.current;
-      if (!latest.authLoading || authFinalized.current) return;
+      if ((!latest.authLoading && !latest.authChecking) || authFinalized.current) return;
       if (consumeLogoutFlag()) {
         // Fresh boot right after an explicit logout: nothing to restore.
         // Skip the stalled UI entirely — plain login, sign-in enabled.
         setAuthChecking(false);
         return;
       }
-      console.warn('[Auth] Restore still pending after 1s — showing login with sign-in disabled');
+      console.warn('[Auth] Restore still pending after 3s — showing login with sign-in disabled');
+      // TEMP-DEBUG: watchdog fired — splash hands over to disabled-login UI.
+      bootLog('splash-reason', `watchdog FIRED (authLoading=${latest.authLoading} authChecking=${latest.authChecking} credsLoading=${latest.credentialsLoading} authed=${latest.realIsAuthenticated}) — login shown, sign-in disabled`);
       loadMark('auth-watchdog');
       setAuthStalled(true);
       setAuthChecking(false);
-    }, 1000);
+    }, 3000);
     return () => clearTimeout(t);
-  }, [authLoading]);
+  }, [authLoading, authChecking]);
 
   // Clear the stalled flag once the restore resolves either way.
   useEffect(() => {
     if (!authLoading) setAuthStalled(false);
   }, [authLoading]);
+
+  // TEMP-DEBUG (2026-12-10): WHY the loader/splash is up — logs once per
+  // transition into the loading state with the exact gate values, and once
+  // when it clears. Filter console with `[BootT+`.
+  const splashReasonRef = useRef(null);
+  useEffect(() => {
+    const reason = `authLoading=${authLoading} credsLoading=${credentialsLoading} authed=${realIsAuthenticated} stalled=${authStalled}`;
+    if (authChecking) {
+      if (splashReasonRef.current !== reason) {
+        splashReasonRef.current = reason;
+        bootLog('splash-reason', `loader UP (${reason})`);
+      }
+    } else if (splashReasonRef.current !== null) {
+      splashReasonRef.current = null;
+      bootLog('splash-reason', `loader DOWN (${reason})`);
+    }
+  }, [authChecking, authLoading, credentialsLoading, realIsAuthenticated, authStalled]);
 
   // ── Dev auth override ──
   const isAuthenticated = realIsAuthenticated;
@@ -1046,7 +1070,8 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
         }
         let bestMatch = null;
         try {
-          const result = await loadMorgueRecords();
+          // Full history: windowed/archive working sets must not gate matching.
+          const result = await ensureFullMorgueRecords();
           const records = result?.records || (Array.isArray(result) ? result : Object.values(result || {}));
           // OOC term: entry.oocName, else the ((OOC)) inside the parsed
           // "Decedent Name" — a hand-written title can omit it from the entry
@@ -1075,7 +1100,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
         showNotification('Failed to load case.', 'error');
       }
     })();
-  }, [autoLoad, formsData, loadMorgueRecords, fillAutopsyForm, showNotification]);
+  }, [autoLoad, formsData, ensureFullMorgueRecords, fillAutopsyForm, showNotification]);
 
   const [showCaseInfo, setShowCaseInfo] = useState(false);
   const [showConsentPrefs, setShowConsentPrefs] = useState(false);
@@ -1562,7 +1587,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                 />
               </div>
             ) : activeView === 'morgue' ? (
-              <MorgueBrowser records={morgueRecords || []} isLoading={morgueLoading || isLoadingData} loadRecords={loadMorgueRecords} showNotification={showNotification}
+              <MorgueBrowser records={morgueRecords || []} isLoading={morgueLoading || isLoadingData} loadRecords={loadMorgueRecords} showNotification={showNotification} morgueScope={morgueScope}
                 isAuthenticated={isAuthenticated} characterName={characterName} user={realUser} accessLevel={realAccessLevel} />
             ) : activeForm ? (
               <>
@@ -2297,6 +2322,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
         onClose={() => setShowAssignedAutopsies(false)}
         factionsData={factionsData}
         loadMorgueRecords={loadMorgueRecords}
+        ensureFullMorgueRecords={ensureFullMorgueRecords}
         onLoadCase={fillAutopsyForm}
       />
       <SavedReportsModal

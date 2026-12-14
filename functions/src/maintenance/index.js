@@ -1,7 +1,7 @@
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { db } from '../utils/firebase.js';
-import { sendWebhook } from '../utils/helpers.js';
+import { notifyBot } from '../utils/helpers.js';
 import { runWeeklyCoronerSummary, runMonthlyCoronerSummary, runYearlyCoronerSummary } from '../reports/coroner.js';
 // import { syncFactionMembers } from './factionSync.js';  // Commented out: sync now runs on auth recovery only, not scheduled
 // P2 (a) cost plan: getFunctionStats (up-to-100k Cloud Logging scan inside the
@@ -300,7 +300,7 @@ Deleted: ${maintenanceResults.duplicateCleanup.duplicatesDeleted}`, inline: true
         });
     }
 
-    await sendWebhook({ embeds: [embed] });
+    await notifyBot('admin', { embeds: [embed] });
 
     // --- 6. Trigger Consolidated Summaries ---
     if (isMonday) {

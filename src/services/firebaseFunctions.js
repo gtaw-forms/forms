@@ -10,7 +10,14 @@ const triggerFunction = async (functionName, data) => {
         // console.warn, not .error: the console interceptor forwards every
         // console.error to the Discord error channel when Sentry is blocked —
         // a failing callable would otherwise fan out into error-webhook calls.
-        console.warn(`Error calling ${functionName}:`, error);
+        // Unpack code/message/details explicitly: Sentry breadcrumbs truncate
+        // raw Error objects (e.g. "internal [0]"), explicit fields survive.
+        console.warn(`Error calling ${functionName}:`, {
+            code: error?.code || null,
+            message: error?.message || String(error),
+            details: error?.details ?? error?.customData ?? null,
+            traceId: (data && data.traceId) || null,
+        });
         throw error;
     }
 };
@@ -26,7 +33,10 @@ export const triggerFetchExternalUrl = (data) => triggerFunction('fetchExternalU
 export const triggerRefreshGtawUser = (data) => triggerFunction('refreshGtawUser', data);
 export const triggerWebhookProxy = (webhookType, payload, webhookId = null) => {
     console.log(`[Webhook] Dispatching '${webhookType}'${webhookId ? ` (ID: ${webhookId})` : ''}...`);
-    return triggerFunction('sendWebhookProxy', { webhookType, payload, webhookId });
+    // Trace ID joins this breadcrumb to the function's server logs
+    // ([sendWebhookProxy:<traceId>]).
+    const traceId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    return triggerFunction('sendWebhookProxy', { webhookType, payload, webhookId, traceId });
 };
 export const triggerGetPublicConfig = () => triggerFunction('getPublicConfig');
 export const triggerGetMorgueRecords = (data) => triggerFunction('getMorgueRecords', data);

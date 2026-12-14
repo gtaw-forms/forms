@@ -21,6 +21,7 @@ import { useAuth } from './contexts/AuthContext.jsx';
 import * as Sentry from "@sentry/react";
 import ErrorBoundary from './components/UI/ErrorBoundary';
 import { loadMark } from './utils/loadTiming';
+import { initAnalyticsDeferred } from './firebase';
 import { sendDiscordErrorWebhook, getLastInputInteraction, getCurrentFormType, initConsoleInterceptor, getUserOAuthIdentity, isIndexedDBCascadeError } from './utils/logging';
 import { checkIndexedDBAvailability, clearSiteData } from './utils/idbCache';
 
@@ -31,6 +32,8 @@ import { checkIndexedDBAvailability, clearSiteData } from './utils/idbCache';
 // HTML for the deleted bundle -> MIME error) would sit on a blank page.
 window.__PHMC_BOOTED = true;
 loadMark('bundle-evaluated');
+// Deferred to idle: analytics must never contend with Auth for storage at boot.
+initAnalyticsDeferred();
 
 // Stale-deploy lazy-chunk recovery: every deploy deletes old hashed chunks,
 // so a tab running the previous build can fail background preloads ("Unable
@@ -239,20 +242,16 @@ const Root = () => {
                 await fetch(probeUrl, { method: 'HEAD', mode: 'no-cors' });
                 isSentryBlocked = false;
             } catch {
+                // Silent (2026-12-12): the banner nagged every adblock user
+                // on every load, but nothing functional is lost — error
+                // telemetry already fails over to the Discord webhook via the
+                // console interceptor, and analytics left the boot path. The
+                // flag still routes errors to Discord; no banner.
                 isSentryBlocked = true;
-                const adblockNotificationId = showNotification(
-                    'Adblocker detected. Please consider disabling it to help us track bugs!',
-                    'exclamation-triangle',
-                    0,
-                    [{
-                        label: 'Dismiss',
-                        handler: () => removeNotification(adblockNotificationId)
-                    }]
-                );
             }
         };
         checkSentryConnectivity();
-    }, [showNotification, removeNotification]);
+    }, []);
 
     // IndexedDB health probe — run once per browser session, and only after
     // Firebase Auth has settled.

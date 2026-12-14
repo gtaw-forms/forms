@@ -4,6 +4,7 @@ import { database } from '../../firebase';
 import useGtaWorldAuth from '../../hooks/useGtaWorldAuth';
 import { loadMark } from '../../utils/loadTiming';
 import './SplashGate.css';
+import { bootLog } from '../../utils/loadTiming'; // TEMP-DEBUG (2026-12-10)
 
 const CACHE_KEY = 'phmc_maintenance_splash';
 
@@ -23,13 +24,16 @@ const SPLASH_DEADLINE_MS = 1500;
  * "Loading Application, one moment" instead of two different loaders in a row.
  */
 let loadingShownMarked = false;
-export const AppLoadingScreen = () => {
+export const AppLoadingScreen = ({ gate = 'unknown' } = {}) => {
   useEffect(() => {
+    // TEMP-DEBUG: which gate holds the full-screen splash (splash-gate vs
+    // lazy-route Suspense) and why.
+    bootLog('splash-reason', `full-screen splash UP (gate=${gate})`);
     if (!loadingShownMarked) {
       loadingShownMarked = true;
       loadMark('loading-shown');
     }
-  }, []);
+  }, [gate]);
   return (
   <div className="splash-loading" aria-label="Loading application">
     <div className="splash-loading-spinner"><i className="fas fa-circle-notch fa-spin" /></div>
@@ -89,9 +93,17 @@ const SplashGate = ({ children }) => {
   }, [status]);
 
   // Live source of truth — refreshes the cached splash state.
+  // TEMP-DEBUG: RTDB first-snapshot latency (this read waits on the auth
+  // token, so it inherits the restore stall).
   useEffect(() => {
+    const t0 = performance.now();
+    let first = true;
     const splashRef = ref(database, 'appMetadata/maintenance/splash');
     const unsub = onValue(splashRef, (snap) => {
+      if (first) {
+        first = false;
+        bootLog('splash-gate', `RTDB first snapshot in=${Math.round(performance.now() - t0)}ms`);
+      }
       const next = snap.val() || null;
       setSplash(next);
       writeCache(next);
@@ -116,7 +128,8 @@ const SplashGate = ({ children }) => {
   };
 
   if (status === 'loading' && !timedOut) {
-    return <AppLoadingScreen />;
+    // TEMP-DEBUG: full-screen splash gate holding — status never resolved yet.
+    return <AppLoadingScreen gate="splash-gate-loading" />;
   }
 
   const active = status === 'active' && splash && splash.active && !dismissed;

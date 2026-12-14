@@ -11,6 +11,7 @@ import { ref, onValue, onDisconnect, set, serverTimestamp, get, remove } from 'f
 import ProtectedRoute from './components/Auth/ProtectedRoute.jsx';
 import Admin from './components/Admin/Admin.jsx';
 import useGtaWorldAuth from './hooks/useGtaWorldAuth';
+import { isAuthenticated as hasStoredGtawSession } from './services/gtaWorldAuth';
 // Login-v2 cutover: '/' renders the login screen when signed out, the app
 // when signed in. Other deep links keep their routes (LoadCaseRoute gates
 // itself with LoginSplash; /morgue + /leo render the app as before).
@@ -22,12 +23,63 @@ import SplashGate, { AppLoadingScreen } from './components/ui-new/SplashGate.jsx
 
 const IndexEntry = () => {
     const { isAuthenticated, isLoading } = useGtaWorldAuth();
-    if (isLoading) return <AppLoadingScreen />;
+    // A stored GTAW session renders the app shell immediately — Firebase Auth
+    // (localStorage-first since 2026-12-12, but still network-dependent)
+    // restores in the background and the ui-new watchdog covers stalls.
+    // Gating here on Firebase is what held the full-screen loader for the
+    // whole 26s Firefox persistence stall (2026-12-12). Only gate when there
+    // is no stored session to render with (true logged-out load) or an OAuth
+    // callback is in flight (GtaWorldAuthProvider starts isLoading then).
+    const [hasStored] = useState(() => {
+        try { return hasStoredGtawSession(); } catch { return false; }
+    });
+    // TEMP-DEBUG gate name: this is the '/' auth gate (loader vs app/login).
+    if (isLoading && !hasStored) return <AppLoadingScreen gate="index-entry-auth-loading" />;
     return isAuthenticated ? <NewUIPrototype /> : <LoginV2 />;
 };
 
+// Holiday season notice (Dec 2026): global banner above everything,
+// including the splash gate, so it reads on login too. In normal flow
+// (not fixed) so it pushes content down instead of covering it.
+// Auto-expires after Twelfth Night; dismissible per tab (sessionStorage).
+const HOLIDAY_BANNER_END = new Date('2027-01-07T00:00:00').getTime();
+function HolidayBanner() {
+    const [dismissed, setDismissed] = useState(() => {
+        try { return sessionStorage.getItem('holiday-banner-dismissed') === '1'; } catch { return false; }
+    });
+    if (dismissed || Date.now() > HOLIDAY_BANNER_END) return null;
+    const dismiss = () => {
+        try { sessionStorage.setItem('holiday-banner-dismissed', '1'); } catch { /* ignore */ }
+        setDismissed(true);
+    };
+    const flake = (style) => (
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" style={{ opacity: 0.85, flexShrink: 0, ...style }} aria-hidden="true">
+            <path d="M12 2v20M4 6l16 12M20 6L4 18M12 2l-2 3m2-3 2 3M12 22l-2-3m2 3 2-3M4 6l4 1M4 6l1 4M20 18l-4-1m4 1-1-4M20 6l-4 1m4-1-1 4M4 18l4-1m-4 1 1-4" />
+        </svg>
+    );
+    return (
+        <div role="note" aria-label="Holiday season notice" style={{
+            background: 'linear-gradient(90deg, #0b3d2e 0%, #14532d 45%, #7f1d1d 100%)',
+            color: '#fdf6e3', padding: '10px 16px',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12,
+            fontFamily: 'Arial, sans-serif', fontSize: '13.5px', fontWeight: 600,
+            borderBottom: '2px solid #d4af37', textAlign: 'center', lineHeight: 1.45,
+        }}>
+            {flake()}
+            <span>Holiday season mode: PHMC Coroners, like many other legal factions, are running a reduced holiday roster. Autopsies and paperwork will be processed on an as-available basis, and we cannot guarantee our usual service times.</span>
+            {flake()}
+            <button onClick={dismiss} aria-label="Dismiss holiday notice" title="Dismiss"
+                style={{ background: 'transparent', color: '#fdf6e3', border: '1px solid rgba(253,246,227,0.5)',
+                    borderRadius: 6, padding: '2px 10px', cursor: 'pointer', fontSize: '13px', flexShrink: 0 }}>
+                Dismiss
+            </button>
+        </div>
+    );
+}
+
 function SessionExpiredBanner() {
     const { sessionExpired, dismissSessionExpiry, logout } = useAuth();
+
     if (!sessionExpired) return null;
     return (
         <div style={{
@@ -283,11 +335,12 @@ function App() {
             }}
         >
             <FormProvider formData={formData} setFormData={setFormData} setLastWebhookIdentifier={setLastWebhookIdentifier} showNotification={showNotification}>
+                <HolidayBanner />
                 <SessionExpiredBanner />
                 <UpdateBanner />
                 <SplashGate>
                     <Router>
-                        <Suspense fallback={<AppLoadingScreen />}>
+                        <Suspense fallback={<AppLoadingScreen gate="lazy-route-suspense" />}>
                             <Routes>
                                 <Route path="/" element={<IndexEntry />} />
                                 <Route path="/login" element={<Navigate to="/login-v2" replace />} />

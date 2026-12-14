@@ -145,8 +145,9 @@ const KNOWN_SITE_DBS = [
  * Targeted, per-user site-data purge — the safe alternative to the global
  * kill-switch. Deletes every IndexedDB database for this origin (morgue cache,
  * Firebase auth session/heartbeat/installations stores) and clears the
- * localStorage cache segments + version trackers. Keeps `gta-user-data` so the
- * user's OAuth login survives.
+ * localStorage cache segments + version trackers. Sliding GTAW sessions also
+ * end here: the Firebase session store is deleted and the localStorage auth
+ * keys (`gta-user-data`, `gta-access-token`, activity clock) are removed.
  */
 export async function clearSiteData() {
     const removed = [];
@@ -172,7 +173,7 @@ export async function clearSiteData() {
     const keysToRemove = [];
     for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
-        if (key && (key.startsWith('firebaseCache_') || key.endsWith('DataVersion') || key === 'formVersions' || key === 'lastSelectedFormName')) {
+        if (key && (key.startsWith('firebaseCache_') || key.endsWith('DataVersion') || key === 'formVersions' || key === 'lastSelectedFormName' || key === 'gta-user-data' || key === 'gta-access-token' || key === 'phmc_gtaw_oauth_persist_enabled' || key === 'seenKeepCredentialsPrompt')) {
             keysToRemove.push(key);
         }
     }

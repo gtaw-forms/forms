@@ -9,6 +9,8 @@ import {
     isLspdRequester,
     isLspdMassBlocked,
     LSPD_MASS_BLOCK_MESSAGE,
+    SYNOPSIS_MIN_CHARS,
+    resolveOAuthCharacterId,
     validateMassRequest,
     toMassRequestBodies,
 } from '../../utils/autopsyRequest';
@@ -136,7 +138,6 @@ const MassRequestAutopsyModal = ({ show, onClose, records = [], showNotification
     const [requesterName, setRequesterName] = useState('');
     const [requesterRank, setRequesterRank] = useState('');
     const [requesterDept, setRequesterDept] = useState('');
-    const [requesterBadge, setRequesterBadge] = useState('');
     const [agencyForum, setAgencyForum] = useState('');
     const [forumAccountUrl, setForumAccountUrl] = useState('');
     const [guidelinesRead, setGuidelinesRead] = useState(false);
@@ -144,11 +145,13 @@ const MassRequestAutopsyModal = ({ show, onClose, records = [], showNotification
     const [requesterDiscord, setRequesterDiscord] = useState('');
     const [synopsis, setSynopsis] = useState('');
     const [causeDetail, setCauseDetail] = useState('');
-    const [cexamineImg, setCexamineImg] = useState('');
-    const [cinjuriesImg, setCinjuriesImg] = useState('');
     const [showGuidelines, setShowGuidelines] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const seededRef = useRef(false);
+
+    // Badge/Serial is LOCKED to the active OAuth character id (character[].id,
+    // never memberid). Verified pre-launch; not user-editable.
+    const oauthBadge = resolveOAuthCharacterId(user);
 
     // Seed once per open. Records/props can change while editing (selection
     // updates in the list behind the modal) — never clobber user input.
@@ -161,7 +164,6 @@ const MassRequestAutopsyModal = ({ show, onClose, records = [], showNotification
         setRequesterName(characterName || '');
         setRequesterRank(cleanRank(user?.faction?.rank));
         setRequesterDept('');
-        setRequesterBadge('');
         setAgencyForum('');
         setForumAccountUrl('');
         setGuidelinesRead(false);
@@ -169,8 +171,6 @@ const MassRequestAutopsyModal = ({ show, onClose, records = [], showNotification
         setRequesterDiscord('');
         setSynopsis('');
         setCauseDetail('');
-        setCexamineImg('');
-        setCinjuriesImg('');
         setSubmitting(false);
         setShowGuidelines(false);
     }, [show, records, characterName, user]);
@@ -179,15 +179,15 @@ const MassRequestAutopsyModal = ({ show, onClose, records = [], showNotification
         name: requesterName,
         rank: requesterRank,
         dept: requesterDept,
-        badge: requesterBadge,
+        badge: oauthBadge,
         agencyForum,
         forumAccountUrl,
         guidelinesRead,
         cell: requesterCell,
         discord: requesterDiscord,
-    }), [requesterName, requesterRank, requesterDept, requesterBadge, agencyForum, forumAccountUrl, guidelinesRead, requesterCell, requesterDiscord]);
+    }), [requesterName, requesterRank, requesterDept, oauthBadge, agencyForum, forumAccountUrl, guidelinesRead, requesterCell, requesterDiscord]);
 
-    const details = useMemo(() => ({ synopsis, causeDetail, cexamineImg, cinjuriesImg }), [synopsis, causeDetail, cexamineImg, cinjuriesImg]);
+    const details = useMemo(() => ({ synopsis, causeDetail }), [synopsis, causeDetail]);
 
     const agencyTag = deriveAgencyTag({ agencyForum, requesterDept });
     // LSPD runs its own portal and has no forum profiles: the Forum Account
@@ -198,7 +198,7 @@ const MassRequestAutopsyModal = ({ show, onClose, records = [], showNotification
     // than leaving the completed reports with nowhere to go.
     const lspdBlocked = isLspdMassBlocked({ agencyForum, requesterDept });
     const topicTitle = buildMassAutopsyTopicTitle({ incidentLabel, agency: agencyTag });
-    const missing = useMemo(() => validateMassRequest({ incidentLabel, requester, bodies }), [incidentLabel, requester, bodies]);
+    const missing = useMemo(() => validateMassRequest({ incidentLabel, requester, bodies, details }), [incidentLabel, requester, bodies, details]);
     const preview = useMemo(
         () => buildMassAutopsyRequestPayload({ requester, details, bodies, incidentLabel, characterName }),
         [requester, details, bodies, incidentLabel, characterName],
@@ -243,9 +243,12 @@ const MassRequestAutopsyModal = ({ show, onClose, records = [], showNotification
         ? `Only the first ${MAX_MASS_BODIES} selected records were added (batch limit). Deselect some and submit again for the rest.`
         : '';
 
+    // Full-viewport sheet: the batch form fills the screen with a sticky
+    // header and sticky action footer; only the field area scrolls.
     return (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 10001, background: 'rgba(6,10,18,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }} onClick={onClose}>
-            <div style={{ maxWidth: 1040, width: '100%', maxHeight: '92vh', overflowY: 'auto', background: 'var(--bg-elevated)', border: '1px solid var(--border-accent)', borderRadius: 12, padding: 20 }} onClick={e => e.stopPropagation()}>
+        <div style={{ position: 'fixed', inset: 0, zIndex: 10001, background: 'var(--bg-elevated)', display: 'flex', flexDirection: 'column' }} onClick={onClose}>
+            <div style={{ width: '100%', height: '100dvh', maxHeight: '100dvh', display: 'flex', flexDirection: 'column', background: 'var(--bg-elevated)' }} onClick={e => e.stopPropagation()}>
+                <div style={{ padding: '14px 20px 10px', borderBottom: '1px solid var(--border)', background: 'var(--bg-elevated)', flexShrink: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
                     <div style={{ fontSize: 14, fontWeight: 800 }}>
                         <i className="fas fa-layer-group" style={{ marginRight: 6, color: 'var(--teal)' }} />Request Multiple Autopsies
@@ -271,6 +274,8 @@ const MassRequestAutopsyModal = ({ show, onClose, records = [], showNotification
                         </div>
                     </div>
                 )}
+                </div>
+                <div style={{ flex: 1, overflowY: 'auto', padding: '12px 20px' }}>
 
                 {section('INCIDENT')}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 220px', gap: 12, marginBottom: 4 }}>
@@ -293,7 +298,15 @@ const MassRequestAutopsyModal = ({ show, onClose, records = [], showNotification
                     <div><span style={labelStyle}>Name {reqStar}</span><input style={inputStyle} value={requesterName} onChange={e => setRequesterName(e.target.value)} placeholder="e.g. Officer J. Baker" /></div>
                     <div><span style={labelStyle}>Rank {reqStar}</span><input style={inputStyle} value={requesterRank} onChange={e => setRequesterRank(e.target.value)} placeholder="e.g. Officer I" /></div>
                     <div><span style={labelStyle}>Department / Assignment {reqStar}{infoBubble('Detects the agency and routes the request.')}</span><input style={inputStyle} value={requesterDept} onChange={e => setRequesterDept(e.target.value)} placeholder="e.g. LSPD - Homicide" /></div>
-                    <div><span style={labelStyle}>Badge/Serial Number</span><input style={inputStyle} value={requesterBadge} onChange={e => setRequesterBadge(e.target.value)} placeholder="Serial #" /></div>
+                    <div><span style={labelStyle}>Badge/Serial Number {reqStar}{infoBubble('Locked to your OAuth character ID — verified automatically, not editable.')}</span>
+                        {oauthBadge ? (
+                            <input style={{ ...inputStyle, opacity: 0.75 }} value={oauthBadge} disabled title="Autofilled from your OAuth character ID" />
+                        ) : (
+                            <div style={{ fontSize: 11.5, color: 'var(--danger)', background: 'rgba(220,38,38,0.08)', border: '1px solid var(--danger)', borderRadius: 6, padding: '8px 10px', marginTop: 4 }}>
+                                OAuth character ID unavailable — sign in again before requesting.
+                            </div>
+                        )}
+                    </div>
                     <div><span style={labelStyle}>Forum Account URL {isLspd ? optionalTag : <>{reqStar}{infoBubble('The completed reports are delivered here.')}</>}</span>
                         {isLspd ? (
                             <div style={{ fontSize: 11.5, color: 'var(--text-faint)', background: 'var(--bg-surface)', border: '1px dashed var(--border)', borderRadius: 6, padding: '8px 10px', marginTop: 4 }}>
@@ -303,7 +316,7 @@ const MassRequestAutopsyModal = ({ show, onClose, records = [], showNotification
                             <input style={inputStyle} value={forumAccountUrl} onChange={e => setForumAccountUrl(e.target.value)} placeholder="https://lssd.gta.world/… member profile" />
                         )}
                     </div>
-                    <div><span style={labelStyle}>Cell Number{optionalTag}</span><input style={inputStyle} value={requesterCell} onChange={e => setRequesterCell(e.target.value)} placeholder="555-0123" /></div>
+                    <div><span style={labelStyle}>Cell Number {reqStar}{infoBubble('How the ME team reaches you about this request.')}</span><input style={inputStyle} value={requesterCell} onChange={e => setRequesterCell(e.target.value)} placeholder="555-0123" /></div>
                     <div><span style={labelStyle}>(( Discord Name )){optionalTag}</span><input style={inputStyle} value={requesterDiscord} onChange={e => setRequesterDiscord(e.target.value)} placeholder="(( Discord username ))" /></div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', alignSelf: 'end', paddingBottom: 4 }}>
                         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, cursor: 'pointer', fontSize: 12, color: 'var(--text)', margin: 0 }}>
@@ -316,10 +329,12 @@ const MassRequestAutopsyModal = ({ show, onClose, records = [], showNotification
 
                 {section('DETAILS', <span style={{ fontWeight: 400, color: 'var(--text-faint)', fontSize: 10.5 }}>(shared by every body)</span>)}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 4 }}>
-                    <div><span style={labelStyle}>Synopsis</span><textarea style={{ ...inputStyle, minHeight: 68, resize: 'vertical' }} value={synopsis} onChange={e => setSynopsis(e.target.value)} placeholder="Scene observed: casings, weapons, victim states…" /></div>
-                    <div><span style={labelStyle}>Reason for Autopsy</span><textarea style={{ ...inputStyle, minHeight: 68, resize: 'vertical' }} value={causeDetail} onChange={e => setCauseDetail(e.target.value)} placeholder="Why every body in this batch needs an autopsy…" /></div>
-                    <div><span style={labelStyle}>/cexamine image URL{optionalTag}</span><input style={inputStyle} value={cexamineImg} onChange={e => setCexamineImg(e.target.value)} placeholder="https://…" /></div>
-                    <div><span style={labelStyle}>/cinjuries image URL{optionalTag}</span><input style={inputStyle} value={cinjuriesImg} onChange={e => setCinjuriesImg(e.target.value)} placeholder="https://…" /></div>
+                    <div><span style={labelStyle}>Synopsis {reqStar}{infoBubble(`Shared scene account — minimum ${SYNOPSIS_MIN_CHARS} characters.`)}</span><textarea style={{ ...inputStyle, minHeight: 68, resize: 'vertical' }} value={synopsis} onChange={e => setSynopsis(e.target.value)} placeholder="Scene observed: casings, weapons, victim states…" />
+                        <div style={{ fontSize: 10.5, color: synopsis.trim().length >= SYNOPSIS_MIN_CHARS ? 'var(--teal)' : '#ff6b6b', marginTop: 3, fontFamily: 'var(--mono)' }}>
+                            {synopsis.trim().length}/{SYNOPSIS_MIN_CHARS} characters minimum
+                        </div>
+                    </div>
+                    <div><span style={labelStyle}>Reason for Autopsy {reqStar}{infoBubble('Why every body in this batch needs an autopsy.')}</span><textarea style={{ ...inputStyle, minHeight: 68, resize: 'vertical' }} value={causeDetail} onChange={e => setCauseDetail(e.target.value)} placeholder="Why every body in this batch needs an autopsy…" /></div>
                 </div>
 
                 {section('BODIES', <span style={{ fontWeight: 400, color: 'var(--text-faint)', fontFamily: 'var(--mono)', fontSize: 10.5 }}>(prefilled from morgue intake · PK/CK per body)</span>)}
@@ -349,10 +364,11 @@ const MassRequestAutopsyModal = ({ show, onClose, records = [], showNotification
                     </div>
                 </div>
 
-                <div style={{ display: 'flex', gap: 8, marginTop: 14, justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap' }}>
+                </div>
+                <div style={{ display: 'flex', gap: 8, padding: '12px 20px', justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap', borderTop: '1px solid var(--border)', background: 'var(--bg-elevated)', flexShrink: 0 }}>
                     {missing.length > 0 && (
                         <div style={{ fontSize: 11.5, color: '#ff6b6b', marginRight: 'auto' }}>
-                            Complete required fields: <strong>{missing.join(', ')}</strong>
+                            Complete required fields: <strong>{missing.slice(0, 4).join(', ')}{missing.length > 4 ? ` +${missing.length - 4} more` : ''}</strong>
                         </div>
                     )}
                     <button onClick={onClose} style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: 6, padding: '8px 14px', fontSize: 12.5, cursor: 'pointer' }}>Cancel</button>

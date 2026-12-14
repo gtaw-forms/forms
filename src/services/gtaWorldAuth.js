@@ -1,11 +1,12 @@
 import { httpsCallable } from 'firebase/functions';
-import { signInWithCustomToken, signOut, onAuthStateChanged } from 'firebase/auth';
+import { signInWithCustomToken, signOut, onAuthStateChanged, setPersistence, browserLocalPersistence } from 'firebase/auth';
 import { ref, get } from 'firebase/database';
 import { functions, auth, database } from '../firebase';
 import * as Sentry from "@sentry/react";
 import { logAuthErrorToDiscord } from '../utils/logging';
 import { withRetry, isRetryableAuthError } from '../utils/retry';
-import { triggerValidateGtaWorldToken, triggerCheckFactionMembership, triggerRefreshGtawUser, triggerWebhookProxy, triggerGetPublicConfig } from './firebaseFunctions';
+import { triggerValidateGtaWorldToken, triggerCheckFactionMembership, triggerRefreshGtawUser, triggerWebhookProxy, triggerGetPublicConfig, triggerGetOfficerRoster } from './firebaseFunctions';
+import { bootLog, bootNow } from '../utils/loadTiming'; // TEMP-DEBUG (2026-12-10)
 
 /**
  * Unified GTA World Authentication Service
@@ -17,10 +18,26 @@ const GTA_WORLD_CONFIG = {
     AUTHORIZE_URL: 'https://ucp.gta.world/oauth/authorize',
     TOKEN_URL: 'https://ucp.gta.world/oauth/token',
     USER_API_URL: 'https://ucp.gta.world/api/user',
-    FIREBASE_FUNCTION: 'processGtaWorldAuth'
+    FIREBASE_FUNCTION: 'processGtaWorldAuth',
+    // VPS token exchange (always up — skips the Cloud Function cold start).
+    // Primary transport; the callable above stays as a network-failure fallback.
+    VPS_AUTH_URL: 'https://api.frosty-dev.uk/api/gta/auth',
+    // VPS session-restore refresh. Same pattern: primary, callable fallback.
+    // (Unlike the code exchange, the access token is reusable, so a VPS HTTP
+    // error could safely fall back — but the VPS runs the same UCP call, so a
+    // VPS failure would fail identically on the callable. Only network-level
+    // failures (dispatch stalls, DNS, offline) fall back.)
+    VPS_REFRESH_URL: 'https://api.frosty-dev.uk/api/gta/refresh'
 };
 
 let cachedClientId = null;
+
+// Pre-warm the OAuth client ID (fetched from the server, cached 7d) so the
+// first login click does not pay a cold callable round-trip. Fire-and-forget,
+// safe to call on the login screen mount — failures fall back at click time.
+export const prewarmLoginConfig = () => {
+    getClientId().catch(() => {});
+};
 
 // P2 (k) cost plan: persist the client ID (rotates rarely) so a hard reload
 // between login-click and OAuth callback doesn't cost a 2nd getPublicConfig call.
@@ -53,8 +70,10 @@ const getClientId = async () => {
 
 /**
  * STORAGE_KEYS mapping
- * Note: Sensitive items like ACCESS_TOKEN are stored in sessionStorage
- * to prevent persistent clear-text storage on disk.
+ * Note: the OAuth flow/session keys (OAUTH_STATE, AUTH_CODE, locks) stay in
+ * sessionStorage (per-tab, single-use); the sliding session itself
+ * (USER_DATA, ACCESS_TOKEN, LAST_ACTIVE) persists in localStorage with a 6h
+ * inactivity cap — see SESSION_WINDOW_MS.
  */
 export const STORAGE_KEYS = {
     OAUTH_STATE: 'gta-oauth-state',
@@ -62,7 +81,81 @@ export const STORAGE_KEYS = {
     AUTH_CODE: 'gta-auth-code',
     USER_DATA: 'gta-user-data',
     ACCESS_TOKEN: 'gta-access-token',
-    FALLBACK_USER_DATA: 'user'
+    FALLBACK_USER_DATA: 'user',
+    LAST_ACTIVE: 'gta-last-active',
+};
+
+// Sliding 6-hour sessions (2026-12-10): the GTAW session persists across
+// tabs (localStorage + local Firebase persistence) but dies after 6h without
+// app activity. EMAIL/admin login is untouched (always persistent).
+// Last activity is refreshed at login, on every successful restore/validation
+// and by a heartbeat while the app is open.
+export const SESSION_WINDOW_MS = 6 * 60 * 60 * 1000;
+
+export const ensureGtawPersistence = async () => {
+    try {
+        await setPersistence(auth, browserLocalPersistence);
+    } catch (err) {
+        console.warn('[GTA Auth] Could not set persistence:', err?.message || err);
+    }
+};
+
+/** Record now as the last activity (heartbeat + login + restore). */
+export const touchSessionActivity = () => {
+    try { localStorage.setItem(STORAGE_KEYS.LAST_ACTIVE, String(Date.now())); } catch { /* best effort */ }
+};
+
+/**
+ * True when the sliding window lapsed. Missing timestamp starts the window
+ * now instead of locking the user out (partial/cleared storage edge case).
+ */
+export const isSessionExpired = () => {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEYS.LAST_ACTIVE);
+        if (!raw) { touchSessionActivity(); return false; }
+        return Date.now() - Number(raw) > SESSION_WINDOW_MS;
+    } catch { return false; }
+};
+
+/** One-time sweep of pre-sliding leftovers (also runs on logout/purge). */
+const sweepLegacyAuthCopies = () => {
+    for (const key of [STORAGE_KEYS.USER_DATA, STORAGE_KEYS.ACCESS_TOKEN, STORAGE_KEYS.LAST_ACTIVE, 'phmc_gtaw_oauth_persist_enabled', 'seenKeepCredentialsPrompt']) {
+        try { localStorage.removeItem(key); } catch { /* best effort */ }
+        try { sessionStorage.removeItem(key); } catch { /* best effort */ }
+    }
+    for (const key of [STORAGE_KEYS.OAUTH_STATE, STORAGE_KEYS.OAUTH_REQUEST_LOCK, STORAGE_KEYS.AUTH_CODE]) {
+        try { sessionStorage.removeItem(key); } catch { /* best effort */ }
+    }
+};
+
+/**
+ * One-time migration to sliding 6h sessions. Acts ONLY on positive evidence
+ * of a pre-sliding session (stored user data with no activity stamp — stamps
+ * did not exist before sliding windows). Otherwise it just records the flag
+ * and returns false. This matters because the flag itself lives in the same
+ * storage: if writes are failing (full/blocked profile store), a flag-gated
+ * migration would re-run every boot and sign out a valid restored session.
+ * Email/admin sessions are untouched. Never throws.
+ * @returns {Promise<boolean>} true when a sign-out was issued.
+ */
+const SESSION_MIGRATION_KEY = 'phmc_session_auth_epoch';
+const SESSION_MIGRATION_VALUE = 'sliding-6h-v1';
+export const enforceSessionMigration = async (firebaseUser) => {
+    try {
+        if (typeof localStorage !== 'undefined' && localStorage.getItem(SESSION_MIGRATION_KEY) === SESSION_MIGRATION_VALUE) return false;
+        let hasLegacySession = false;
+        try {
+            hasLegacySession = !!localStorage.getItem(STORAGE_KEYS.USER_DATA) && !localStorage.getItem(STORAGE_KEYS.LAST_ACTIVE);
+        } catch { hasLegacySession = false; }
+        try { localStorage.setItem(SESSION_MIGRATION_KEY, SESSION_MIGRATION_VALUE); } catch { /* best effort */ }
+        if (!hasLegacySession) return false;
+        sweepLegacyAuthCopies();
+        if (String(firebaseUser?.uid || '').startsWith('gtaw:')) {
+            try { await signOut(auth); } catch { /* already signed out */ }
+            return true;
+        }
+    } catch { /* best effort — never break auth restore */ }
+    return false;
 };
 
 // Global request tracking to prevent race conditions
@@ -120,13 +213,11 @@ const sendLoginWebhook = async (userData, role, tracePath = null) => {
 
         const staffRoleId = userData.role?.role_id || null;
         const isStaffLogin = !!staffRoleId && ['Admin', 'Management', 'Support', 'Owner', 'Tester', 'Developer'].some(keyword => String(staffRoleId).includes(keyword));
-        const roleLabel = isStaffLogin ? 'GTAW Staff' : (role === 'employee' ? 'PHMC Employee' : 'Non Employee');
         const embed = {
             title: isStaffLogin ? 'GTAW Staff Login' : 'GTAW User Login',
             description: `**${userData.username}** (ID: ${userData.id}) just logged in.`,
             color: isStaffLogin ? 0xff8c00 : (userData.isFactionMember ? 0x00ff00 : 0x0000ff),
             fields: [
-                { name: 'Login Type', value: roleLabel, inline: true },
                 { name: 'Faction Member', value: userData.isFactionMember ? 'Yes' : 'No', inline: true },
                 ...(isStaffLogin ? [{ name: 'Staff Role', value: String(staffRoleId), inline: true }] : []),
             ],
@@ -134,25 +225,35 @@ const sendLoginWebhook = async (userData, role, tracePath = null) => {
             footer: { text: 'PHMC Forms Login' }
         };
 
-        // Tow Reports access (best-effort — omitted when the allowlist can't
-        // be read, e.g. Firebase Auth not ready yet on this client).
+        // LEO affiliation (best-effort — omitted when the roster can't be
+        // read, e.g. callable outage). Matches the user's UCP names against
+        // the LSPD / DAO / LSSD rosters; matched departments are attached as
+        // a field. Tow access is gone (retired) and Login Type was removed
+        // with it — role is already in the title.
         try {
-            const towSnap = await Promise.race([
-                get(ref(database, 'tow-access')),
-                new Promise((_, reject) => setTimeout(() => reject(new Error('tow-access read timeout')), 5000)),
+            const roster = await Promise.race([
+                triggerGetOfficerRoster(),
+                new Promise((_, reject) => setTimeout(() => reject(new Error('officer roster read timeout')), 5000)),
             ]);
-            const towList = Object.values(towSnap?.val() || {});
+            const departments = roster?.departments || {};
             const names = [
                 userData.username,
                 userData.faction?.characterName,
                 ...(Array.isArray(userData.allFactionCharacters) ? userData.allFactionCharacters.map(fc => (fc.character || fc).characterName) : []),
-                ...(Array.isArray(userData.character) ? userData.character.map(c => c.name) : []),
-            ].map(n => String(n || '').trim().toLowerCase()).filter(Boolean);
-            const grant = towList.find(e => names.includes(String(e?.ucpName || '').trim().toLowerCase()));
-            const basis = userData.isFactionMember ? 'PHMC Employee' : (grant ? `Contractor grant${grant.supervisor === true ? ' (supervisor)' : ''}` : null);
-            embed.fields.push({ name: 'Tow Access', value: basis || 'No', inline: true });
+                ...(Array.isArray(userData.character) ? userData.character.map(c => c.name || (c.firstname ? `${c.firstname} ${c.lastname || ''}`.trim() : null)) : []),
+            ].map(n => String(n || '').replace(/\s+/g, ' ').trim().toLowerCase()).filter(Boolean);
+            const hits = [];
+            for (const dept of ['lspd', 'dao', 'lssd']) {
+                const list = Array.isArray(departments[dept]) ? departments[dept] : [];
+                const lowered = new Set(list.map(n => String(n || '').toLowerCase()));
+                const matched = [...new Set(names.filter(n => lowered.has(n)))];
+                for (const m of matched) hits.push(`${dept.toUpperCase()} — ${m}`);
+            }
+            if (hits.length > 0) {
+                embed.fields.push({ name: 'LEO Affiliation', value: hits.join('\n'), inline: false });
+            }
         } catch (e) {
-            console.warn('Tow access lookup skipped:', e?.message || e);
+            console.warn('LEO affiliation lookup skipped:', e?.message || e);
         }
 
         if (userData.isFactionMember) {
@@ -213,7 +314,11 @@ const sendLoginWebhook = async (userData, role, tracePath = null) => {
                 console.warn('Login webhook skipped — Firebase session not ready.');
                 return;
             }
-            console.error('Failed to send login webhook:', error);
+            console.error('Failed to send login webhook:', {
+                code: error?.code || null,
+                message: error?.message || String(error),
+                details: error?.details ?? null,
+            });
             Sentry.captureException(error);
         }
     } catch (error) {
@@ -378,6 +483,7 @@ export const handleOAuthCallback = async (code, state, onSuccess, onError, onPro
                 const isExistingGoogleAdmin = currentFirebaseUser && !currentFirebaseUser.uid.startsWith('gtaw:');
 
                 if (!isExistingGoogleAdmin) {
+                    await ensureGtawPersistence();
                     try {
                         await withRetry(
                             () => signInWithCustomToken(auth, result.firebaseCustomToken),
@@ -403,8 +509,9 @@ export const handleOAuthCallback = async (code, state, onSuccess, onError, onPro
                 }
             }
 
-            // SECURITY FIX: Access Token moved to sessionStorage to prevent persistent clear-text storage.
-            // User Data remains in localStorage for performance, but sensitive tokens are now volatile.
+            // Sliding 6h session: profile + token persist in localStorage and
+            // the activity clock (re)starts now. Firebase uses local
+            // persistence for GTAW sign-ins (see ensureGtawPersistence).
             const isNonEmp = storedOAuthData.role === 'non-employee';
             const userDataToStore = {
                 ...userData,
@@ -413,11 +520,8 @@ export const handleOAuthCallback = async (code, state, onSuccess, onError, onPro
                 ...(isNonEmp ? { isFactionMember: false, faction: null, allFactionCharacters: [] } : {}),
             };
             storeUser(userDataToStore);
-            sessionStorage.setItem(STORAGE_KEYS.ACCESS_TOKEN, result.accessToken);
-
-            // Persistence: Store token in localStorage for cross-session access (enabled by default)
-            localStorage.setItem(STORAGE_KEYS.ACCESS_TOKEN, result.accessToken);
-            localStorage.setItem('phmc_gtaw_oauth_persist_enabled', 'true');
+            try { localStorage.setItem(STORAGE_KEYS.ACCESS_TOKEN, result.accessToken); } catch { /* best effort */ }
+            touchSessionActivity();
 
             // Announce only after Firebase sign-in succeeded — the webhook
             // proxy is auth-gated, and firing before signInWithCustomToken
@@ -492,6 +596,59 @@ const getUserFriendlyFirebaseErrorMessage = (error) => {
 };
 
 /**
+ * VPS-first session refresh. Any HTTP response settles the attempt (the VPS
+ * runs the same UCP call as the callable, so a VPS failure would fail
+ * identically there). Only a network-level throw — the Firefox dispatch stall,
+ * DNS, offline, timeout — falls back to the Cloud Function callable.
+ */
+const attemptRefreshVps = async (accessToken) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    let response;
+    try {
+        response = await fetch(GTA_WORLD_CONFIG.VPS_REFRESH_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accessToken }),
+            signal: controller.signal
+        });
+    } finally {
+        clearTimeout(timer);
+    }
+    let data = null;
+    try { data = await response.json(); } catch { data = null; }
+    if (!response.ok || !data?.success) {
+        const message = data?.error?.message
+            || (data?.error && typeof data.error === 'string' ? data.error : null)
+            || `Refresh server returned HTTP ${response.status}`;
+        const err = new Error(message);
+        err.vpsStatus = response.status;
+        err.vpsCode = data?.error?.code;
+        throw err; // HTTP error: settled, no fallback (same call would fail on CF too)
+    }
+    if (!data?.firebaseCustomToken || !data?.user) {
+        throw new Error('Invalid response from refresh server');
+    }
+    return data;
+};
+
+const fetchRefreshToken = async (accessToken, t0) => {
+    try {
+        const data = await attemptRefreshVps(accessToken);
+        // TEMP-DEBUG: which transport served the refresh.
+        bootLog('recovery', `refresh via VPS in=${Math.round(performance.now() - t0)}ms at=${bootNow()} hasToken=${!!data?.firebaseCustomToken}`);
+        return data;
+    } catch (vpsError) {
+        if (vpsError?.vpsStatus) throw vpsError; // HTTP response: settled, no fallback
+        // TEMP-DEBUG: network-level only.
+        bootLog('recovery', `VPS attempt threw (${vpsError?.name || vpsError?.message}), falling back to Cloud Function`);
+        const result = await triggerRefreshGtawUser({ accessToken });
+        bootLog('recovery', `refresh via callable in=${Math.round(performance.now() - t0)}ms at=${bootNow()} hasToken=${!!result?.firebaseCustomToken}`);
+        return result;
+    }
+};
+
+/**
  * Attempts to silently restore Firebase auth when the user has a valid
  * OAuth session but auth.currentUser is null (e.g., after a transient
  * network blip during signInWithCustomToken).
@@ -504,17 +661,36 @@ export const tryRestoreFirebaseAuth = async () => {
     const accessToken = getAccessToken();
     if (!accessToken) return false;
 
+    // TEMP-DEBUG (2026-12-10): stage-level timing for the Firefox stall.
+    bootLog('recovery', `refreshGtawUser start at=${bootNow()}`);
+    const t0 = performance.now();
     try {
-        const result = await triggerRefreshGtawUser({ accessToken });
+        const result = await fetchRefreshToken(accessToken, t0);
         if (result?.firebaseCustomToken) {
+            // Sign in FIRST. Auth persistence is localStorage-first (see
+            // src/firebase.js — never IndexedDB), so sign-in pays network
+            // only and must not be gated behind setPersistence. Persistence
+            // only governs the NEXT reload, and setPersistence below just
+            // re-asserts the already-active persistence in the background.
+            bootLog('recovery', `signInWithCustomToken start (persistence already local-first)`);
+            const t1 = performance.now();
             await withRetry(
                 () => signInWithCustomToken(auth, result.firebaseCustomToken),
                 { maxRetries: 2, baseDelay: 1000, shouldRetry: isRetryableAuthError }
             );
+            bootLog('recovery', `signInWithCustomToken ok in=${Math.round(performance.now() - t1)}ms (total=${Math.round(performance.now() - t0)}ms)`);
             console.log('[GTA Auth] Firebase auth restored via session recovery');
+            // Migrate to local persistence in the background: a slow or failed
+            // write only costs the next reload (which re-runs this recovery).
+            ensureGtawPersistence().then(() => {
+                bootLog('recovery', `background persistence set in=${Math.round(performance.now() - t0)}ms`);
+            });
             return true;
         }
+        // TEMP-DEBUG: settled with no token (VPS/HTTP failure path).
+        bootLog('recovery', `no custom token after=${Math.round(performance.now() - t0)}ms`);
     } catch (error) {
+        bootLog('recovery', `FAILED after=${Math.round(performance.now() - t0)}ms code=${error?.code || '?'} msg=${String(error?.message || error).slice(0, 160)}`);
         console.warn('[GTA Auth] Session recovery failed:', error.code || error.message);
         Sentry.captureException(error, { tags: { auth_step: 'sessionRecovery' } });
     }
@@ -531,19 +707,57 @@ const isTransientFirebaseError = (error) => {
 };
 
 /**
- * Exchanges authorization code for access token using Firebase function
- * Retries on transient Firebase infrastructure errors (functions/internal)
- * which can occur during cold starts or routing hiccups even when the function succeeds.
+ * Exchanges authorization code for access token — VPS first, Cloud Function
+ * fallback. UCP codes are single-use: after the VPS returns ANY HTTP response
+ * the code may already be consumed, so a retry (or a fallback for the same
+ * code) would turn into "code revoked". Only a network-level fetch failure
+ * (throw — DNS down, offline, timeout) falls back to the callable.
  */
 const exchangeAuthCodeForToken = async (code, redirectUri, retries = 2) => {
     const requestKey = `${code}-${redirectUri}`;
     const activeReq = requestManager.get();
-    
+
     if (activeReq && activeReq.key === requestKey) {
         return await activeReq.promise;
     }
 
-    const attemptExchange = async (attempt = 0) => {
+    // VPS attempt: resolves to a result object on ANY HTTP response (success
+    // or failure), throws ONLY on network failure (caller falls back then).
+    const attemptVps = async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 20000);
+        let response;
+        try {
+            response = await fetch(GTA_WORLD_CONFIG.VPS_AUTH_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ code, redirectUri }),
+                signal: controller.signal
+            });
+        } finally {
+            clearTimeout(timer);
+        }
+        let data = null;
+        try { data = await response.json(); } catch { data = null; }
+        if (!response.ok || !data?.success) {
+            const message = data?.error?.message
+                || (data?.error && typeof data.error === 'string' ? data.error : null)
+                || `Auth server returned HTTP ${response.status}`;
+            return { success: false, error: message, vpsStatus: response.status };
+        }
+        if (!data?.token || !data?.user) {
+            return { success: false, error: 'Invalid response from auth server', vpsStatus: response.status };
+        }
+        return {
+            success: true,
+            accessToken: data.token.access_token,
+            userData: data.user,
+            firebaseCustomToken: data.firebaseCustomToken,
+            loginTracePath: data.loginTracePath || null
+        };
+    };
+
+    const attemptCallable = async (attempt = 0) => {
         try {
             const exchangeFunction = httpsCallable(functions, GTA_WORLD_CONFIG.FIREBASE_FUNCTION);
             const clientId = await getClientId();
@@ -569,7 +783,7 @@ const exchangeAuthCodeForToken = async (code, redirectUri, retries = 2) => {
                 const delay = Math.min(1000 * Math.pow(2, attempt), 4000); // 1s, 2s, cap at 4s
                 console.warn(`[GTA Auth] Transient Firebase error, retrying (attempt ${attempt + 1}/${retries}):`, error.code);
                 await new Promise(resolve => setTimeout(resolve, delay));
-                return attemptExchange(attempt + 1);
+                return attemptCallable(attempt + 1);
             }
             // Re-throw non-transient and exhausted-retry errors
             throw error;
@@ -578,7 +792,18 @@ const exchangeAuthCodeForToken = async (code, redirectUri, retries = 2) => {
 
     const requestPromise = (async () => {
         try {
-            return await attemptExchange(0);
+            // Primary: VPS (always up). Any HTTP response — success or failure —
+            // settles the attempt: the code may be consumed, so never fall back
+            // or retry with it afterwards.
+            try {
+                return await attemptVps();
+            } catch (vpsNetworkError) {
+                // Network-level only (DNS/offline/timeout/abort): the code was
+                // never sent, so the callable fallback is safe.
+                console.warn('[GTA Auth] VPS unreachable, falling back to Cloud Function:',
+                    vpsNetworkError?.name || vpsNetworkError?.message);
+                return await attemptCallable(0);
+            }
         } finally {
             requestManager.clear(requestKey);
         }
@@ -599,15 +824,22 @@ const exchangeAuthCodeForToken = async (code, redirectUri, retries = 2) => {
 };
 
 /**
- * Attempts to restore authentication session
+ * Attempts to restore authentication session. Sliding 6h window: restores
+ * only when the last activity is inside the window, and refreshes the
+ * countdown on success.
  */
 export const tryRestoreSession = async () => {
     try {
+        if (isSessionExpired()) {
+            console.warn('[GTA Auth] Session restore: sliding window lapsed, clearing session');
+            clearUser();
+            return null;
+        }
         const userData = localStorage.getItem(STORAGE_KEYS.USER_DATA);
-        const accessToken = sessionStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN) || localStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN);
-        
+        const accessToken = localStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN);
+
         if (!userData || !accessToken) return null;
-        
+
         const parsedUserData = JSON.parse(userData);
         if (!parsedUserData.id || !parsedUserData.username) {
             console.warn('[GTA Auth] Session restore failed: Missing required user fields', {
@@ -615,35 +847,49 @@ export const tryRestoreSession = async () => {
                 hasUsername: !!parsedUserData.username,
                 keys: Object.keys(parsedUserData)
             });
-            localStorage.removeItem(STORAGE_KEYS.USER_DATA);
+            clearUser();
             return null;
         }
-        
+
         // Validate token via Firebase function (avoids CORS issues with direct API calls)
         try {
             const result = await triggerValidateGtaWorldToken({ accessToken });
             if (result?.valid === false) {
                 console.warn('[GTA Auth] Session restore: Token validation failed, clearing session');
-                localStorage.removeItem(STORAGE_KEYS.USER_DATA);
-                localStorage.removeItem(STORAGE_KEYS.ACCESS_TOKEN);
-                sessionStorage.removeItem(STORAGE_KEYS.ACCESS_TOKEN);
+                clearUser();
                 return null;
             }
         } catch (err) {
             console.warn('[GTA Auth] Session restore: Token validation skipped (network error):', err.message);
         }
-        
+
+        touchSessionActivity();
         return { user: parsedUserData, accessToken, restored: true };
     } catch (error) {
         console.error('[GTA Auth] Session restore error:', error);
-        localStorage.removeItem(STORAGE_KEYS.USER_DATA);
+        try { localStorage.removeItem(STORAGE_KEYS.USER_DATA); } catch { /* best effort */ }
         return null;
     }
 };
 
+/** Read helper: localStorage primary, one-time sessionStorage migration fallback. */
+const readStored = (key) => {
+    try {
+        const v = localStorage.getItem(key);
+        if (v != null) return v;
+        const legacy = sessionStorage.getItem(key);
+        if (legacy != null) {
+            try { localStorage.setItem(key, legacy); } catch { /* best effort */ }
+            try { sessionStorage.removeItem(key); } catch { /* best effort */ }
+            return legacy;
+        }
+    } catch { /* best effort */ }
+    return null;
+};
+
 export const getCurrentUser = () => {
     try {
-        const userData = localStorage.getItem(STORAGE_KEYS.USER_DATA);
+        const userData = readStored(STORAGE_KEYS.USER_DATA);
         return userData ? JSON.parse(userData) : null;
     } catch { return null; }
 };
@@ -667,28 +913,36 @@ export const getGoogleUser = () => {
 };
 
 export const getAccessToken = () => {
-    // Check sessionStorage first (secure), fallback to localStorage (legacy/persistence)
-    return sessionStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN) || localStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN);
+    // Sliding sessions live in localStorage; a sessionStorage copy migrates
+    // forward once (session-only era) so active tabs survive the upgrade.
+    return readStored(STORAGE_KEYS.ACCESS_TOKEN);
 };
 
 /**
- * Store user data to localStorage, preserving loginRole from any existing data.
- * Single point of write — use this everywhere instead of raw localStorage.setItem.
+ * Store user data in localStorage, preserving loginRole from any existing data.
+ * Single point of write — use this everywhere instead of raw setItem.
+ * Sweeps stale sessionStorage copies so localStorage is the single source.
  */
 export const storeUser = (user) => {
     if (!user) return;
-    const existing = (() => { try { return JSON.parse(localStorage.getItem(STORAGE_KEYS.USER_DATA)); } catch { /* corrupt cached user data treated as absent: loginRole simply not preserved */ } })();
+    // Read first for loginRole preservation (session copy = one-time
+    // migration source from the session-only era).
+    const existing = (() => { try { return JSON.parse(localStorage.getItem(STORAGE_KEYS.USER_DATA) || sessionStorage.getItem(STORAGE_KEYS.USER_DATA)); } catch { /* corrupt cached user data treated as absent: loginRole simply not preserved */ } })();
     if (existing?.loginRole && !user.loginRole) {
         user.loginRole = existing.loginRole;
     }
+    // Stamp first: a partial write leaves stamp-without-user (starts a fresh
+    // window) rather than user-without-stamp (looks pre-sliding).
+    // NOTE: never sweep here — storeUser also runs on background refreshes,
+    // and sweeping would delete the live access token (only the login flows
+    // restore it). One-time sweeps live in the migration + logout + purge paths.
+    touchSessionActivity();
     try { localStorage.setItem(STORAGE_KEYS.USER_DATA, JSON.stringify(user)); } catch (err) { console.warn('[WARN] gtaWorldAuth storeUser: persist failed, session continues in-memory only', err); }
 };
 
-/** Clear stored user data. */
+/** Clear stored user data (both storages + activity clock). */
 export const clearUser = () => {
-    try { localStorage.removeItem(STORAGE_KEYS.USER_DATA); } catch { /* logout cleanup best-effort ignored: in-memory session already cleared */ }
-    try { sessionStorage.removeItem(STORAGE_KEYS.ACCESS_TOKEN); } catch { /* logout cleanup best-effort ignored: in-memory session already cleared */ }
-    try { localStorage.removeItem(STORAGE_KEYS.ACCESS_TOKEN); } catch { /* logout cleanup best-effort ignored: in-memory session already cleared */ }
+    sweepLegacyAuthCopies();
 };
 
 export const isAuthenticated = () => {
@@ -702,27 +956,32 @@ export const isAuthenticated = () => {
  * Returns: { valid: boolean, reason?: string, user?: object }
  */
 export const validateStoredSession = async () => {
+    if (isSessionExpired()) {
+        clearUser();
+        return { valid: false, reason: 'Session expired (6h inactivity)' };
+    }
     if (!isAuthenticated()) {
         return { valid: false, reason: 'No stored session' };
     }
-    
+
     const user = getCurrentUser();
     if (!user?.id || !user?.username) {
         return { valid: false, reason: 'Invalid user data' };
     }
-    
+
     const accessToken = getAccessToken();
     if (!accessToken) {
         return { valid: false, reason: 'No access token' };
     }
-    
+
     // Validate token via Firebase function (avoids CORS issues with direct API calls)
     try {
         const result = await triggerValidateGtaWorldToken({ accessToken });
         if (result?.valid === false) {
             return { valid: false, reason: 'Token expired or revoked' };
         }
-        
+
+        touchSessionActivity();
         return { valid: true, user };
     } catch {
         // Network errors don't invalidate session
@@ -912,6 +1171,7 @@ export const refreshFactionData = async () => {
         }
         if (result.data.firebaseCustomToken && (!auth.currentUser || auth.currentUser.uid.startsWith('gtaw:'))) {
             try {
+                await ensureGtawPersistence();
                 await withRetry(
                     () => signInWithCustomToken(auth, result.data.firebaseCustomToken),
                     { maxRetries: 2, baseDelay: 1000, shouldRetry: isRetryableAuthError }

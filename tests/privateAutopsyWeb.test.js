@@ -108,21 +108,35 @@ describe('web private payload', () => {
     });
 
     it('validates law-enforcement only + required justification', () => {
-        const requester = { name: 'A', rank: 'B', dept: 'LSPD - Homicide', agencyForum: 'LSPD' };
-        expect(validatePrivateAutopsyRequest({ requester, justification: 'CF-2026-114 authorised', decedentName: 'X', forumAccountUrl: '' })).toEqual([]);
+        const requester = { name: 'A', rank: 'B', dept: 'LSPD - Homicide', agencyForum: 'LSPD', cell: '555-0100' };
+        const details = {
+            synopsis: 'Single decedent recovered at the scene with witnesses present. Units secured the area, documented all evidence, and transported the body to the morgue intake for examination.',
+            causeDetail: 'Suspicious death — formal autopsy required for the investigation.',
+        };
+        expect(validatePrivateAutopsyRequest({ requester, justification: 'CF-2026-114 authorised', decedentName: 'X', forumAccountUrl: '', details })).toEqual([]);
 
-        const noJustification = validatePrivateAutopsyRequest({ requester, justification: 'short', decedentName: 'X' });
+        const noJustification = validatePrivateAutopsyRequest({ requester, justification: 'short', decedentName: 'X', details });
         expect(noJustification.join(' ')).toMatch(/Private justification/);
 
-        const noLe = validatePrivateAutopsyRequest({ requester: { ...requester, agencyForum: 'PHMC' }, justification: 'CF-2026-114 authorised', decedentName: 'X' });
+        const noLe = validatePrivateAutopsyRequest({ requester: { ...requester, agencyForum: 'PHMC' }, justification: 'CF-2026-114 authorised', decedentName: 'X', details });
         expect(noLe.join(' ')).toMatch(/law enforcement only/);
+
+        const noCell = validatePrivateAutopsyRequest({ requester: { ...requester, cell: '' }, justification: 'CF-2026-114 authorised', decedentName: 'X', details });
+        expect(noCell).toContain('Cell Number');
+
+        const shortSyn = validatePrivateAutopsyRequest({ requester, justification: 'CF-2026-114 authorised', decedentName: 'X', details: { ...details, synopsis: 'Too short.' } });
+        expect(shortSyn.some((m) => /Synopsis \(min 100 characters\)/.test(m))).toBe(true);
     });
 
     it('exempts LSPD from the forum account URL but requires it for other agencies', () => {
-        const lssd = { name: 'A', rank: 'B', dept: 'LSSD - Detective', agencyForum: 'LSSD' };
-        expect(validatePrivateAutopsyRequest({ requester: lssd, justification: 'authorised by command', decedentName: 'X', forumAccountUrl: '' }))
+        const lssd = { name: 'A', rank: 'B', dept: 'LSSD - Detective', agencyForum: 'LSSD', cell: '555-0100' };
+        const details = {
+            synopsis: 'Single decedent recovered at the scene with witnesses present. Units secured the area, documented all evidence, and transported the body to the morgue intake for examination.',
+            causeDetail: 'Suspicious death — formal autopsy required for the investigation.',
+        };
+        expect(validatePrivateAutopsyRequest({ requester: lssd, justification: 'authorised by command', decedentName: 'X', forumAccountUrl: '', details }))
             .toContain('Forum Account URL');
-        expect(validatePrivateAutopsyRequest({ requester: lssd, justification: 'authorised by command', decedentName: 'X', forumAccountUrl: 'https://lssd.gta.world/member' }))
+        expect(validatePrivateAutopsyRequest({ requester: lssd, justification: 'authorised by command', decedentName: 'X', forumAccountUrl: 'https://lssd.gta.world/member', details }))
             .toEqual([]);
     });
 

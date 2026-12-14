@@ -7,6 +7,8 @@ import {
     isLspdRequester,
     isLeAgency,
     PRIVATE_JUSTIFICATION_MIN,
+    SYNOPSIS_MIN_CHARS,
+    resolveOAuthCharacterId,
     buildPrivateAutopsyRequestPayload,
 } from '../../utils/autopsyRequest';
 import AutopsyGuidelinesModal from './AutopsyGuidelinesModal';
@@ -39,19 +41,20 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
     const [requesterName, setRequesterName] = useState('');
     const [requesterRank, setRequesterRank] = useState('');
     const [requesterDept, setRequesterDept] = useState('');
-    const [requesterBadge, setRequesterBadge] = useState('');
     const [guidelinesRead, setGuidelinesRead] = useState(false);
     const [requesterCell, setRequesterCell] = useState('');
     const [requesterDiscord, setRequesterDiscord] = useState('');
     const [synopsis, setSynopsis] = useState('');
     const [causeDetail, setCauseDetail] = useState('');
-    const [cexamineImg, setCexamineImg] = useState('');
-    const [cinjuriesImg, setCinjuriesImg] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const [showGuidelines, setShowGuidelines] = useState(false);
     const [showDecedent, setShowDecedent] = useState(false);
     const [agencyForum, setAgencyForum] = useState('');
     const [forumAccountUrl, setForumAccountUrl] = useState('');
+
+    // Badge/Serial is LOCKED to the active OAuth character id (character[].id,
+    // never memberid). Verified pre-launch; not user-editable.
+    const oauthBadge = resolveOAuthCharacterId(user);
 
     const oocMatch = String(record?.name || '').match(/\(\(\s*([^)]*?)\s*\)\)/);
     const decedentName = String(record?.name || '').replace(/\(\([^)]*\)\)/g, '').trim() || 'Unknown';
@@ -67,14 +70,11 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
             setRequesterName('');
             setRequesterRank('');
             setRequesterDept('');
-            setRequesterBadge('');
             setGuidelinesRead(false);
             setRequesterCell('');
             setRequesterDiscord('');
             setSynopsis('');
             setCauseDetail('');
-            setCexamineImg('');
-            setCinjuriesImg('');
             setSubmitting(false);
             setShowDecedent(false);
             setAgencyForum('');
@@ -110,7 +110,7 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
 [divbox=white][b]1.) Name:[/b] ${ans(requesterName)}
 [b]2.) Rank:[/b] ${ans(requesterRank)}
 [b]3.) Department / Assignment:[/b] ${ans(requesterDept)}
-[b]4.) Badge/Serial Number:[/b] ${ans(requesterBadge)}
+[b]4.) Badge/Serial Number:[/b] ${ans(oauthBadge)}
 [b] 5.) Read and understood [url=https://phmc.gta.world/viewtopic.php?t=9572]Autopsy Guidelines[/url][/b]: ${guidelinesRead ? 'YES' : 'NO'}
 [b]6.) Contact Information:[/b]: 
 [list][*]Cell Number: ${ans(requesterCell)}
@@ -133,10 +133,8 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
 [b]2.) Reason for Autopsy:[/b] ${ans(causeDetail)}
 [/divbox]
 [br][/br][divbox=lightgrey][color=#800000][b][ooc]SECTION 4: OOC INFORMATION[/ooc][/b][/color][/divbox]
-[divbox=white][size=85](/cexamine and /cinjuries are no longer mandatory fields for PKs, post them if you happen to have them on hand. CKs have a mandatory cexamine and cinjuries)[/size]
+[divbox=white]
 [b]1.) PK/CK[/b]: ${deathType}
-[b]2.) /cexamine[/b]: ${cexamineImg ? `[img]${cexamineImg}[/img]` : 'Image not provided'}
-[b]3.) /cinjuries[/b]: ${cinjuriesImg ? `[img]${cinjuriesImg}[/img]` : 'Image not provided'}
 [/divbox][/divbox]`;
     };
 
@@ -162,7 +160,12 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
     if (!requesterName.trim()) missingRequired.push('Name');
     if (!requesterRank.trim()) missingRequired.push('Rank');
     if (!requesterDept.trim()) missingRequired.push('Department / Assignment');
+    if (!oauthBadge) missingRequired.push('Badge (OAuth character ID unavailable — sign in again)');
     if (!isLspd && !forumAccountUrl.trim()) missingRequired.push('Forum Account URL');
+    if (!requesterCell.trim()) missingRequired.push('Cell Number');
+    if (!synopsis.trim()) missingRequired.push('Synopsis');
+    else if (synopsis.trim().length < SYNOPSIS_MIN_CHARS) missingRequired.push(`Synopsis (min ${SYNOPSIS_MIN_CHARS} chars)`);
+    if (!causeDetail.trim()) missingRequired.push('Reason for Autopsy');
     if (isPrivate) {
         if (!isLeAgency(agencyForum)) missingRequired.push('Agency forum (law enforcement only)');
         if (privateJustification.trim().length < PRIVATE_JUSTIFICATION_MIN) missingRequired.push('Private justification');
@@ -188,10 +191,11 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
                     record,
                     requester: {
                         name: requesterName, rank: requesterRank, dept: requesterDept,
-                        badge: requesterBadge, guidelinesRead, cell: requesterCell,
+                        badge: oauthBadge, guidelinesRead,
+                        cell: requesterCell,
                         discord: requesterDiscord,
                     },
-                    details: { synopsis, causeDetail, cexamineImg, cinjuriesImg },
+                    details: { synopsis, causeDetail },
                     justification: privateJustification,
                     characterName,
                     agencyForum,
@@ -222,7 +226,7 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
                 requesterName: requesterName.trim(),
                 requesterRank: requesterRank.trim(),
                 requesterDept: requesterDept.trim(),
-                requesterBadge: requesterBadge.trim(),
+                requesterBadge: oauthBadge,
                 guidelinesRead,
                 requesterCell: requesterCell.trim(),
                 requesterDiscord: requesterDiscord.trim(),
@@ -231,8 +235,6 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
                 deathType,
                 synopsis: synopsis.trim(),
                 causeDetail: causeDetail.trim(),
-                cexamineImg: cexamineImg.trim(),
-                cinjuriesImg: cinjuriesImg.trim(),
                 source: 'web-morgue',
                 status: 'pending',
                 createdAt: Date.now(),
@@ -258,17 +260,22 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
         </div>
     );
 
+    // Full-viewport sheet: the request form fills the screen with a sticky
+    // header and sticky action footer; only the field area scrolls.
     return (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 10001, background: 'rgba(6,10,18,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }} onClick={onClose}>
-            <div style={{ maxWidth: 920, width: '100%', maxHeight: '92vh', overflowY: 'auto', background: 'var(--bg-elevated)', border: '1px solid var(--border-accent)', borderRadius: 12, padding: 20 }} onClick={e => e.stopPropagation()}>
+        <div style={{ position: 'fixed', inset: 0, zIndex: 10001, background: 'var(--bg-elevated)', display: 'flex', flexDirection: 'column' }} onClick={onClose}>
+            <div style={{ width: '100%', height: '100dvh', maxHeight: '100dvh', display: 'flex', flexDirection: 'column', background: 'var(--bg-elevated)' }} onClick={e => e.stopPropagation()}>
+                <div style={{ padding: '14px 20px 10px', borderBottom: '1px solid var(--border)', background: 'var(--bg-elevated)', flexShrink: 0 }}>
                 <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 4 }}>
                     <i className="fas fa-microscope" style={{ marginRight: 6, color: 'var(--teal)' }} />Request Autopsy
                 </div>
-                <p style={{ fontSize: 11.5, color: 'var(--text-faint)', margin: '0 0 14px' }}>
+                <p style={{ fontSize: 11.5, color: 'var(--text-faint)', margin: 0 }}>
                     Case #{record?.caseId || '—'} — {isPrivate
                         ? 'no public request topic. The ME team receives a confidential case file.'
                         : 'mirrors the f=265 Autopsy Request form. Submitted to the ME team for review.'}
                 </p>
+                </div>
+                <div style={{ flex: 1, overflowY: 'auto', padding: '12px 20px' }}>
 
                 {section('REQUEST TYPE')}
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
@@ -387,7 +394,15 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
                     <div><span style={labelStyle}>1.) Name {reqStar}{infoBubble('Your character\u2019s full name — used in the ME acknowledgement reply.')}</span><input style={inputStyle} value={requesterName} onChange={e => setRequesterName(e.target.value)} placeholder="e.g. Officer J. Baker" /></div>
                     <div><span style={labelStyle}>2.) Rank {reqStar}{infoBubble('Your rank at the time of the request.')}</span><input style={inputStyle} value={requesterRank} onChange={e => setRequesterRank(e.target.value)} placeholder="e.g. Officer I" /></div>
                     <div><span style={labelStyle}>3.) Department / Assignment {reqStar}{infoBubble('Routes the request and detects the agency forum (LSPD, LSSD, SADCR, DAO).')}</span><input style={inputStyle} value={requesterDept} onChange={e => setRequesterDept(e.target.value)} placeholder="e.g. LSPD - Homicide" /></div>
-                    <div><span style={labelStyle}>4.) Badge/Serial Number</span><input style={inputStyle} value={requesterBadge} onChange={e => setRequesterBadge(e.target.value)} placeholder="Serial #" /></div>
+                    <div><span style={labelStyle}>4.) Badge/Serial Number {reqStar}{infoBubble('Locked to your OAuth character ID — verified automatically, not editable.')}</span>
+                        {oauthBadge ? (
+                            <input style={{ ...inputStyle, opacity: 0.75 }} value={oauthBadge} disabled title="Autofilled from your OAuth character ID" />
+                        ) : (
+                            <div style={{ fontSize: 11.5, color: 'var(--danger)', background: 'rgba(220,38,38,0.08)', border: '1px solid var(--danger)', borderRadius: 6, padding: '8px 10px', marginTop: 4 }}>
+                                OAuth character ID unavailable — sign in again before requesting.
+                            </div>
+                        )}
+                    </div>
                     <div><span style={labelStyle}>Agency Forum Account (deliver to)</span>
                         <select style={inputStyle} value={agencyForum} onChange={e => setAgencyForum(e.target.value)}>
                             <option value="">Select agency forum…</option>
@@ -412,20 +427,18 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
                             Autopsy Guidelines
                         </button>
                     </div>
-                    <div><span style={labelStyle}>6a.) Cell Number{optionalTag}</span><input style={inputStyle} value={requesterCell} onChange={e => setRequesterCell(e.target.value)} placeholder="555-0123" /></div>
+                    <div><span style={labelStyle}>6a.) Cell Number {reqStar}{infoBubble('How the ME team reaches you about this request.')}</span><input style={inputStyle} value={requesterCell} onChange={e => setRequesterCell(e.target.value)} placeholder="555-0123" /></div>
                     <div><span style={labelStyle}>6b.) (( Discord Name ))</span><input style={inputStyle} value={requesterDiscord} onChange={e => setRequesterDiscord(e.target.value)} placeholder="(( Discord username ))" /></div>
                 </div>
 
                 {section('SECTION 3 — DETAILS')}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 10 }}>
-                    <div><span style={labelStyle}>1.) Synopsis</span><textarea style={{ ...inputStyle, minHeight: 72, resize: 'vertical' }} value={synopsis} onChange={e => setSynopsis(e.target.value)} placeholder="Observed scene: casings, weapons, victim state…" /></div>
-                    <div><span style={labelStyle}>2.) Reason for Autopsy</span><textarea style={{ ...inputStyle, minHeight: 72, resize: 'vertical' }} value={causeDetail} onChange={e => setCauseDetail(e.target.value)} placeholder="Why an autopsy is required (suspicious death, court case…)" /></div>
-                </div>
-
-                {section('SECTION 4 — OOC (CKs mandatory)')}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 10 }}>
-                    <div><span style={labelStyle}>2.) /cexamine image URL</span><input style={inputStyle} value={cexamineImg} onChange={e => setCexamineImg(e.target.value)} placeholder="https://… /cexamine screenshot" /></div>
-                    <div><span style={labelStyle}>3.) /cinjuries image URL</span><input style={inputStyle} value={cinjuriesImg} onChange={e => setCinjuriesImg(e.target.value)} placeholder="https://… /cinjuries screenshot" /></div>
+                    <div><span style={labelStyle}>1.) Synopsis {reqStar}{infoBubble(`Describe the scene in full — minimum ${SYNOPSIS_MIN_CHARS} characters.`)}</span><textarea style={{ ...inputStyle, minHeight: 72, resize: 'vertical' }} value={synopsis} onChange={e => setSynopsis(e.target.value)} placeholder="Observed scene: casings, weapons, victim state…" />
+                        <div style={{ fontSize: 10.5, color: synopsis.trim().length >= SYNOPSIS_MIN_CHARS ? 'var(--teal)' : '#ff6b6b', marginTop: 3, fontFamily: 'var(--mono)' }}>
+                            {synopsis.trim().length}/{SYNOPSIS_MIN_CHARS} characters minimum
+                        </div>
+                    </div>
+                    <div><span style={labelStyle}>2.) Reason for Autopsy {reqStar}{infoBubble('Why an autopsy is required — investigation, court case, suspicious death.')}</span><textarea style={{ ...inputStyle, minHeight: 72, resize: 'vertical' }} value={causeDetail} onChange={e => setCauseDetail(e.target.value)} placeholder="Why an autopsy is required (suspicious death, court case…)" /></div>
                 </div>
 
                 {/* Live preview — the public topic for standard, the confidential
@@ -441,7 +454,8 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
                     </div>
                 </div>
 
-                <div style={{ display: 'flex', gap: 8, marginTop: 14, justifyContent: 'flex-end', alignItems: 'center' }}>
+                </div>
+                <div style={{ display: 'flex', gap: 8, padding: '12px 20px', justifyContent: 'flex-end', alignItems: 'center', borderTop: '1px solid var(--border)', background: 'var(--bg-elevated)', flexShrink: 0 }}>
                     {missingRequired.length > 0 && (
                         <div style={{ fontSize: 11.5, color: '#ff6b6b', marginRight: 'auto' }}>
                             Complete required fields: <strong>{missingRequired.join(', ')}</strong>

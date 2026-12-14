@@ -1,8 +1,13 @@
 // src/firebase.js
 import { initializeApp } from "firebase/app";
 import { getDatabase, ref, remove } from "firebase/database"; // Import ref and remove
-import { getAuth } from "firebase/auth";
-import { getAnalytics } from "firebase/analytics";
+import {
+    getAuth,
+    initializeAuth,
+    browserLocalPersistence,
+    browserSessionPersistence,
+    inMemoryPersistence,
+} from "firebase/auth";
 import { getFunctions } from "firebase/functions";
 import { resolveStagingPath } from "./utils/stagingPath";
 
@@ -14,13 +19,34 @@ const firebaseConfig = {
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+  // Only present when explicitly configured — analytics stays disabled otherwise.
+  ...(import.meta.env.VITE_FIREBASE_MEASUREMENT_ID
+    ? { measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID }
+    : {}),
 };
 
 const app = initializeApp(firebaseConfig);
 const database = getDatabase(app);
-const auth = getAuth(app);
-const analytics = getAnalytics(app);
+// Auth persistence is localStorage-first and NEVER IndexedDB
+// (2026-12-12, docs/firefox-boot-stall-2026-12-01.md §14): the default
+// getAuth() persistence (indexedDBLocalPersistence first) puts every
+// sign-in AND every session restore behind Gecko's IndexedDB for this
+// origin — opens at ~3.6s and reads at ~800ms/op in degraded Firefox
+// profiles, measured as a 26s signInWithCustomToken while Chrome (LevelDB)
+// was instant. The Auth user object is ~2KB; localStorage serves it in ms.
+// Fallback chain stays fully in web storage so Auth can never touch IDB.
+// Trade: pre-change IDB-persisted sessions are orphaned once —
+// tryRestoreFirebaseAuth re-signs silently from the GTAW sliding session.
+let auth;
+try {
+    auth = initializeAuth(app, {
+        persistence: [browserLocalPersistence, browserSessionPersistence, inMemoryPersistence],
+    });
+} catch {
+    // HMR re-evaluation (dev only): the instance already exists.
+    auth = getAuth(app);
+}
 // Configure functions with the correct region (must match server-side)
 const functions = getFunctions(app, 'europe-west2');
 
@@ -36,4 +62,30 @@ const deleteForm = async (formId) => {
   }
 };
 
-export { database, auth, app, analytics, functions, deleteForm };
+export { database, auth, app, functions, deleteForm };
+
+// Analytics is deliberately NOT initialized at boot (2026-12-12): the SDK's
+// installations/heartbeat IndexedDB stores plus the gtag.js fetch compete
+// with Auth for the origin's storage backend during the critical window —
+// and no measurement ID is configured (see .sample.env), so it was pure
+// cost. Call initAnalyticsDeferred() once from the entry point; it no-ops
+// unless VITE_FIREBASE_MEASUREMENT_ID is set.
+let analyticsInitStarted = false;
+export const initAnalyticsDeferred = () => {
+    if (analyticsInitStarted) return;
+    analyticsInitStarted = true;
+    const start = async () => {
+        try {
+            if (!import.meta.env.VITE_FIREBASE_MEASUREMENT_ID) return;
+            const { getAnalytics } = await import("firebase/analytics");
+            getAnalytics(app);
+        } catch {
+            // Analytics must never break boot.
+        }
+    };
+    if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(() => start(), { timeout: 10000 });
+    } else {
+        setTimeout(start, 8000);
+    }
+};

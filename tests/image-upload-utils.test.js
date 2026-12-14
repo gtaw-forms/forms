@@ -141,4 +141,29 @@ describe('imageUploadUtils (morgue-api)', () => {
         });
         await expect(uploadImageToImgLink(makeFile())).rejects.toThrow(/under ~5 MB/i);
     });
+
+    it('maps a 504 upstream timeout to a retryable slow-host message', async () => {
+        globalThis.fetch.mockResolvedValue(
+            errJson(504, { success: false, error: 'ImgLink upload timed out after 45s — the image host is slow right now.' })
+        );
+        await expect(uploadImageToImgLink(makeFile()))
+            .rejects.toThrow(/image host is slow right now/i);
+    });
+
+    it('never surfaces the raw abort text on a 502 upstream abort', async () => {
+        globalThis.fetch.mockResolvedValue(
+            errJson(502, { success: false, error: 'This operation was aborted' })
+        );
+        await expect(uploadDataUrlToImgLink(`data:image/png;base64,${Buffer.from('x').toString('base64')}`))
+            .rejects.toThrow(/image host is slow right now/i);
+        await expect(uploadDataUrlToImgLink(`data:image/png;base64,${Buffer.from('x').toString('base64')}`))
+            .rejects.not.toThrow(/aborted/i);
+    });
+
+    it('maps a client-side fetch abort to a timeout message', async () => {
+        const abortErr = new DOMException('This operation was aborted', 'AbortError');
+        globalThis.fetch.mockRejectedValue(abortErr);
+        await expect(uploadImageToImgLink(makeFile()))
+            .rejects.toThrow(/image host is slow right now/i);
+    });
 });

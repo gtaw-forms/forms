@@ -68,6 +68,11 @@ export const sendWebhookProxy = onCall({
   ],
   secrets: ["PHMC_CONFIG"]
 }, async (request) => {
+  // Trace ID joins the client breadcrumb to this invocation's server logs.
+  // The client sends one (see triggerWebhookProxy); fallback keeps old
+  // callers working.
+  const traceId = String(request.data?.traceId || "").slice(0, 40)
+    || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   // P0 (c) cost plan: this proxy was anonymously postable and unthrottled.
   // All callers (web app, logging pipeline) run authed — fail closed otherwise.
   if (!request.auth) {
@@ -111,7 +116,7 @@ export const sendWebhookProxy = onCall({
       );
     }
     console.log(
-      `[sendWebhookProxy] Dispatching ${webhookType} webhook (legacy custom: ${webhookId}) | Auth: ${!!request.auth} | UID: ${request.auth?.uid || "none"}`
+      `[sendWebhookProxy:${traceId}] Dispatching ${webhookType} webhook (legacy custom: ${webhookId}) | Auth: ${!!request.auth} | UID: ${request.auth?.uid || "none"}`
     );
     try {
       const result = await sendWebhook(payload, url);
@@ -119,17 +124,20 @@ export const sendWebhookProxy = onCall({
         if (await isWebhookDeleted(url)) {
           throw new functions.https.HttpsError(
             "failed-precondition",
-            `Discord webhook '${webhookId}' no longer exists (Unknown Webhook) — it was deleted or rotated.`
+            `Discord webhook '${webhookId}' no longer exists (Unknown Webhook) — it was deleted or rotated.`,
+            { traceId, stage: "legacy" }
           );
         }
         throw new Error("sendWebhook returned false");
       }
-      return { success: true, webhookType };
+      return { success: true, webhookType, traceId };
     } catch (error) {
-      console.error(`[sendWebhookProxy] Failed to send ${webhookType} webhook:`, error);
+      console.error(`[sendWebhookProxy:${traceId}] Failed to send ${webhookType} webhook:`, error);
+      if (error instanceof functions.https.HttpsError) throw error;
       throw new functions.https.HttpsError(
         "internal",
-        `Failed to forward webhook: ${error.message}`
+        `Failed to forward webhook: ${error.message}`,
+        { traceId, stage: "legacy" }
       );
     }
   }
@@ -142,15 +150,16 @@ export const sendWebhookProxy = onCall({
     );
   }
   if (!MORGUE_API_KEY) {
-    console.error("[sendWebhookProxy] MORGUE_API_KEY is not set — cannot reach notify transport.");
+    console.error(`[sendWebhookProxy:${traceId}] MORGUE_API_KEY is not set — cannot reach notify transport.`);
     throw new functions.https.HttpsError(
       "internal",
-      "Server configuration error."
+      "Server configuration error.",
+      { traceId, stage: "config" }
     );
   }
 
   console.log(
-    `[sendWebhookProxy] Dispatching ${webhookType} via bot (channel: ${channelKey}) | Auth: ${!!request.auth} | UID: ${request.auth?.uid || "none"}`
+    `[sendWebhookProxy:${traceId}] Dispatching ${webhookType} via bot (channel: ${channelKey}) | Auth: ${!!request.auth} | UID: ${request.auth?.uid || "none"}`
   );
 
   try {
@@ -167,19 +176,27 @@ export const sendWebhookProxy = onCall({
     });
     if (!res.ok) {
       const text = await res.text().catch(() => "");
-      console.error(`[sendWebhookProxy] Notify transport returned ${res.status}: ${text.slice(0, 300)}`);
+      console.error(`[sendWebhookProxy:${traceId}] Notify transport returned ${res.status}: ${text.slice(0, 300)}`);
       if (res.status === 400) {
-        throw new functions.https.HttpsError("invalid-argument", "Bad notify payload.");
+        throw new functions.https.HttpsError("invalid-argument", "Bad notify payload.", { traceId, stage: "notify", status: 400 });
       }
-      throw new functions.https.HttpsError("internal", "Bot notify transport failed.");
+      if (res.status === 429) {
+        throw new functions.https.HttpsError("resource-exhausted", "Bot notify transport rate-limited. Try again in a minute.", { traceId, stage: "notify", status: 429 });
+      }
+      throw new functions.https.HttpsError("internal", "Bot notify transport failed.", { traceId, stage: "notify", status: res.status });
     }
-    return { success: true, webhookType };
+    return { success: true, webhookType, traceId };
   } catch (error) {
     if (error instanceof functions.https.HttpsError) throw error;
-    console.error(`[sendWebhookProxy] Failed to send ${webhookType} via bot:`, error);
+    const timedOut = error?.name === "AbortError" || error?.name === "TimeoutError" || /aborted|timeout/i.test(error?.message || "");
+    console.error(`[sendWebhookProxy:${traceId}] Failed to send ${webhookType} via bot:`, error);
+    if (timedOut) {
+      throw new functions.https.HttpsError("deadline-exceeded", "Bot notify transport timed out after 5s.", { traceId, stage: "notify", timeoutMs: 5000 });
+    }
     throw new functions.https.HttpsError(
-      "internal",
-      `Failed to forward via bot: ${error.message}`
+      "unavailable",
+      `Bot notify transport unreachable: ${error.message}`,
+      { traceId, stage: "notify" }
     );
   }
 });

@@ -2,7 +2,7 @@ import { onCall } from "firebase-functions/v2/https";
 import * as functions from "firebase-functions";
 import { db, auth } from '../utils/firebase.js';
 import { getConfigValue, getConfig } from '../utils/config.js';
-import { sendWebhook } from '../utils/helpers.js';
+import { notifyBot } from '../utils/helpers.js';
 import { fetchUcpUserProfile } from './ucpClient.js'; // P1 (a): 15s x3 + backoff UCP helper
 
 /**
@@ -363,7 +363,7 @@ export const processGtaWorldAuth = onCall({
                     footer: { text: "PHMC Tools - OAuth Diagnostic" }
                 }]
             };
-            await sendWebhook(webhookPayload);
+            await notifyBot('dev', webhookPayload);
         } catch (webhookError) {
             console.error('[UnifiedAuth] Failed to send raw data webhook:', webhookError);
         }
@@ -703,10 +703,21 @@ export const refreshGtawUser = onCall({
     }
 
     try {
+        // TEMP-DEBUG (2026-12-10): stage timings for the ~10 s Firefox
+        // session-restore stall — WHAT the server waits for per invocation.
+        const rStart = Date.now();
+        const rPerf = { last: rStart };
+        const rMark = (name) => {
+            const now = Date.now();
+            console.log(`[RefreshPerf] ${name}: ${now - rPerf.last}ms`);
+            rPerf.last = now;
+        };
+        console.log(`[refreshGtawUser] Received refresh request at=${new Date().toISOString()}`);
         // P1 (a) cost plan: shared helper (15s x3 + backoff) replaces the
         // timeout-less fetch. Exhaustion surfaces as HttpsError('unavailable')
         // (actionable) instead of a 60s+ hold ending in 'internal'.
         const userResponse = await fetchUcpUserProfile(accessToken, { tag: 'refreshGtawUser' });
+        rMark('user_profile_api');
 
         if (!userResponse.ok) {
             const respText = await userResponse.text().catch(() => 'N/A');
@@ -755,6 +766,7 @@ export const refreshGtawUser = onCall({
             const membersRef = db.ref(`factions/${factionId}/members`);
             const membersSnapshot = await membersRef.once('value');
             const allMembers = membersSnapshot.val() || {};
+            rMark('faction_db_read');
 
             const factionMembers = [];
             for (const character of characterArray) {
@@ -824,7 +836,8 @@ export const refreshGtawUser = onCall({
                 permissions: factionResult.permissions
             };
             firebaseCustomToken = await auth.createCustomToken(firebaseUid, additionalClaims);
-            console.log(`[refreshGtawUser] Firebase Custom Token generated for ${firebaseUid}`);
+            rMark('custom_token_mint');
+            console.log(`[refreshGtawUser] Firebase Custom Token generated for ${firebaseUid} (total ${Date.now() - rStart}ms)`);
         } catch (tokenError) {
             console.error('[refreshGtawUser] Failed to generate Firebase Custom Token:', tokenError);
             tokenGenerationError = tokenError.message;

@@ -21,6 +21,33 @@ export const MAX_MASS_BODIES = 20;
 // constant so it never renders a raw "ANSWER" placeholder.
 export const DNA_VALUE = 'D.N.A (Did Not Answer)';
 
+// Minimum synopsis length (characters) for web autopsy requests — leadership
+// requires a proper scene account, not a one-liner.
+export const SYNOPSIS_MIN_CHARS = 100;
+
+/**
+ * Resolve the requester's numeric OAuth character id for the locked
+ * Badge/Serial autofill: the ACTIVE character's id (character[].id).
+ * NEVER memberid — that is the UCP *account* id, not the character id
+ * (e.g. Sarah Bell: id 156863 vs memberid 50230).
+ */
+export const resolveOAuthCharacterId = (user) => {
+    if (!user || typeof user !== 'object') return '';
+    const pick = (v) => {
+        const s = String(v ?? '').trim();
+        return /^\d+$/.test(s) ? s : '';
+    };
+    return pick(user.activeCharacter?.characterId)
+        || pick(user.faction?.characterId)
+        || pick(user.allFactionCharacters?.[0]?.character?.characterId)
+        || pick(user.allFactionCharacters?.[0]?.characterId)
+        || pick(user.character?.[0]?.characterId)
+        || pick(user.character?.[0]?.id)
+        || pick(user.characters?.[0]?.characterId)
+        || pick(user.characters?.[0]?.id)
+        || '';
+};
+
 // Parse a morgue record's timeOfDeath ("Monday, 24 August 2026 09:39:11")
 // into the request format's Date of Death + Time of Death.
 export const parseTimeOfDeath = (raw) => {
@@ -185,14 +212,13 @@ export const buildPrivateAutopsyCaseBBCode = (r = {}) => {
 [divbox=white]
 [b]SECTION 4: OOC INFORMATION[/b]
 [b]1.) PK/CK:[/b] ${r.deathType === 'CK' ? 'CK' : 'PK'}
-[b]2.) /cexamine:[/b] ${raw(r.cexamineImg) ? `[img]${raw(r.cexamineImg)}[/img]` : 'Image not provided'}
-[b]3.) /cinjuries:[/b] ${raw(r.cinjuriesImg) ? `[img]${raw(r.cinjuriesImg)}[/img]` : 'Image not provided'}
 [/divbox]`;
 };
 
 /** Missing-field list for a private request (mirrors the modal's guards). */
 export const validatePrivateAutopsyRequest = ({
     requester = {}, justification = '', forumAccountUrl = '', decedentName = '',
+    details = {},
 } = {}) => {
     const missing = [];
     const agency = String(requester.agencyForum || '').trim().toUpperCase();
@@ -200,6 +226,11 @@ export const validatePrivateAutopsyRequest = ({
     if (!String(requester.name || '').trim()) missing.push('Name');
     if (!String(requester.rank || '').trim()) missing.push('Rank');
     if (!String(requester.dept || '').trim()) missing.push('Department / Assignment');
+    if (!String(requester.cell || '').trim()) missing.push('Cell Number');
+    const syn = String(details.synopsis || '').trim();
+    if (!syn) missing.push('Synopsis');
+    else if (syn.length < SYNOPSIS_MIN_CHARS) missing.push(`Synopsis (min ${SYNOPSIS_MIN_CHARS} characters)`);
+    if (!String(details.causeDetail || '').trim()) missing.push('Reason for Autopsy');
     if (!String(decedentName || '').trim()) missing.push('Decedent name');
     if (String(justification || '').trim().length < PRIVATE_JUSTIFICATION_MIN) {
         missing.push(`Private justification (min ${PRIVATE_JUSTIFICATION_MIN} characters)`);
@@ -352,10 +383,8 @@ ${blocks}
 [b]2.) Reason for Autopsy:[/b] ${ans(details.causeDetail)}
 [/divbox]
 [br][/br][divbox=lightgrey][color=#800000][b][ooc]SECTION 4: OOC INFORMATION[/ooc][/b][/color][/divbox]
-[divbox=white][size=85](/cexamine and /cinjuries are no longer mandatory fields for PKs, post them if you happen to have them on hand. CKs have a mandatory cexamine and cinjuries)[/size]
+[divbox=white]
 [b]1.) PK/CK[/b]: ${sharedType}
-[b]2.) /cexamine[/b]: ${raw(details.cexamineImg) ? `[img]${raw(details.cexamineImg)}[/img]` : 'Image not provided'}
-[b]3.) /cinjuries[/b]: ${raw(details.cinjuriesImg) ? `[img]${raw(details.cinjuriesImg)}[/img]` : 'Image not provided'}
 [/divbox][/divbox]`;
 };
 
@@ -395,12 +424,17 @@ export const validateMassRequestBody = (body) => {
 /** Validate the whole batch the same way the modal does. LSPD requesters have
  * no forum profiles, so the Forum Account URL is exempt for them (same rule
  * as the single-request modal). */
-export const validateMassRequest = ({ incidentLabel, requester = {}, bodies = [] } = {}) => {
+export const validateMassRequest = ({ incidentLabel, requester = {}, bodies = [], details = {} } = {}) => {
     const missing = [];
     if (!String(incidentLabel || '').trim()) missing.push('Incident / operation name');
     if (!String(requester.name || '').trim()) missing.push("Requester name");
     if (!String(requester.rank || '').trim()) missing.push('Requester rank');
     if (!String(requester.dept || '').trim()) missing.push('Requester department');
+    if (!String(requester.cell || '').trim()) missing.push('Cell Number');
+    const syn = String(details.synopsis || '').trim();
+    if (!syn) missing.push('Synopsis');
+    else if (syn.length < SYNOPSIS_MIN_CHARS) missing.push(`Synopsis (min ${SYNOPSIS_MIN_CHARS} characters, currently ${syn.length})`);
+    if (!String(details.causeDetail || '').trim()) missing.push('Reason for Autopsy');
     if (!isLspdRequester({ agencyForum: requester.agencyForum, requesterDept: requester.dept }) && !String(requester.forumAccountUrl || '').trim()) missing.push('Forum account URL');
     if (bodies.length < 2) missing.push('At least 2 bodies selected');
     bodies.forEach((b, i) => {

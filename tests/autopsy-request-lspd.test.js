@@ -32,17 +32,22 @@ describe('isLspdRequester', () => {
 });
 
 describe('validateMassRequest LSPD exemption', () => {
+  const details = {
+    synopsis: 'Three-vehicle collision on Forum Drive with two fatalities. Units secured the scene, documented evidence, and transported both decedents to the morgue intake for examination.',
+    causeDetail: 'Traffic homicide investigation — formal autopsy required.',
+  };
   const base = {
     incidentLabel: 'Davis Shooting',
     bodies: [
       { decedentName: 'John Doe', oocName: 'Jane Smith' },
       { decedentName: 'Jane Doe', oocName: 'John Smith' },
     ],
+    details,
   };
   const requester = (over) => ({
     name: 'Officer J. Baker', rank: 'Officer I', dept: 'LSPD - Homicide',
     badge: '123', agencyForum: '', forumAccountUrl: '', guidelinesRead: true,
-    cell: '', discord: '', ...over,
+    cell: '555-0199', discord: '', ...over,
   });
 
   it('LSPD via dropdown needs no forum URL', () => {
