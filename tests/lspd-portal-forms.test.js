@@ -12,6 +12,7 @@ import {
   mapMassEvidenceLocker,
   stripBbCode,
   pickSingleRecipient,
+  stripRankPrefix,
   extractRecipientOptions,
   splitDateTime,
   extractTime,
@@ -139,6 +140,24 @@ describe('lspdPortalForms — recipient pick', () => {
     expect(amb.ok).toBe(false);
     expect(amb.reason).toMatch(/mbiguous/i);
     expect(pickSingleRecipient(['Kelly Rhodes'], '').ok).toBe(false);
+  });
+});
+
+describe('lspdPortalForms — rank-prefix strip', () => {
+  it('strips leading ranks for the directory retry (#10558 class)', () => {
+    expect(stripRankPrefix('Officer Ethan Walker')).toBe('Ethan Walker');
+    expect(stripRankPrefix('Sergeant Maria Reyes')).toBe('Maria Reyes');
+    expect(stripRankPrefix('Sgt. Ethan Walker')).toBe('Ethan Walker');
+    expect(stripRankPrefix('Lt. Jane Doe')).toBe('Jane Doe');
+    expect(stripRankPrefix('Detective II Ethan Walker')).toBe('Ethan Walker');
+    expect(stripRankPrefix('OFFICER ETHAN WALKER')).toBe('ETHAN WALKER');
+  });
+
+  it('leaves bare names and empties alone', () => {
+    expect(stripRankPrefix('Ethan Walker')).toBe('Ethan Walker');
+    expect(stripRankPrefix('')).toBe('');
+    expect(stripRankPrefix(null)).toBe('');
+    expect(stripRankPrefix('Officer')).toBe('Officer');
   });
 });
 

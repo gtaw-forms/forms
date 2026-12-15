@@ -373,7 +373,7 @@ export default function MorgueView({ onBackToRecords, isAuthenticated = false })
       {morgueRecordsError && !demoMode ? (
         <div className="notice err">
           Morgue records could not be loaded
-          {morgueRecordsError === 'auth_failed' ? ' — sign in again.' : ' — try Reload.'}
+          {morgueRecordsError === 'auth_failed' ? ' — sign in again.' : morgueRecordsError === 'auth_pending' ? ' — signing in, retrying…' : ' — try Reload.'}
         </div>
       ) : null}
 

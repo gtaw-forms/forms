@@ -199,6 +199,12 @@ export const DataProvider = ({ children }) => {
     const firebaseListeners = useRef({});
     const morgueRecordsLoadedRef = useRef(false);
   const morgueFetchInFlightRef = useRef(null);
+  // Set when a morgue fetch was skipped for want of a Firebase user —
+  // the background settle watcher replays the last request on arrival.
+  const morgueAuthRetryRef = useRef(false);
+  // Latest requested shape, so the settle retry replays the caller's intent
+  // (window vs full) instead of defaulting to a full history pull.
+  const morgueLastRequestRef = useRef(null);
   // Latest values for the morgue loader's cache calls. Held in a ref
   // so `loadMorgueRecords` can stay referentially stable.
   const morgueLoaderDepsRef = useRef({});
@@ -403,6 +409,8 @@ export const DataProvider = ({ children }) => {
         // Windowed/archive fetches never touch the versioned IDB cache.
         // See utils/morgue.js resolveMorgueFetch for the request-shape contract.
         const { force, q, limit, days, isFull, key: dedupKey } = resolveMorgueFetch(options);
+        // Remember the caller's intent for the settle retry below.
+        morgueLastRequestRef.current = options;
         // Read the latest deps at call time (see ref note above).
         const { updateCacheSegment } = morgueLoaderDepsRef.current;
         // In-flight dedup per identical request (auth init + sidebar + autopsy
@@ -414,6 +422,18 @@ export const DataProvider = ({ children }) => {
         const runFetch = (async () => {
         setMorgueRecordsError(null); // Clear any previous error
         if (force) morgueRecordsLoadedRef.current = false;
+
+        // Auth-gated callable with no Firebase user: the 401 is certain.
+        // Skip the network call (warn, not error — a failed restore is
+        // routine, not a crash, and must not page Discord) and flag a
+        // replay when Firebase lands (see watchForFirebaseSettle).
+        // Localhost keeps the dev-proxy path, which needs no Firebase user.
+        if (!auth.currentUser && !import.meta.env.DEV) {
+            console.warn('[DataContext] Morgue fetch deferred — no Firebase user yet; will retry on auth settle.');
+            morgueAuthRetryRef.current = true;
+            setMorgueRecordsError('auth_pending');
+            return null;
+        }
 
         // Already loaded — return cached data (full-scope only: a windowed
         // working set must not satisfy a later full request).
@@ -524,13 +544,22 @@ export const DataProvider = ({ children }) => {
                 return null;
             }
         } catch (error) {
-            console.error('[DataContext] Failed to fetch morgue records via Cloud Function:', error);
-
-            // Detect Firebase auth failures so the UI can show a meaningful error
-            if (error.code === 'permission-denied' ||
+            // Detect Firebase auth failures so the UI can show a meaningful error.
+            // Warn, not error: an auth rejection is a session-lifecycle event
+            // (restore in flight, expired token), not an app crash — and
+            // console.error would page Discord via the interceptor (2026-12-15
+            // GEH spam from routine load-before-settle 401s).
+            const isAuthFailure = error.code === 'permission-denied' ||
                 error.message?.includes('unauthenticated') ||
                 error.message?.includes('UNAUTHENTICATED') ||
-                error.message?.includes('auth/')) {
+                error.message?.includes('auth/');
+            if (isAuthFailure) {
+                console.warn('[DataContext] Morgue fetch rejected (auth) — will retry on next sign-in:', error?.code || error?.message);
+            } else {
+                console.error('[DataContext] Failed to fetch morgue records via Cloud Function:', error);
+            }
+            if (isAuthFailure) {
+                morgueAuthRetryRef.current = true;
                 setMorgueRecordsError('auth_failed');
             } else {
                 setMorgueRecordsError('fetch_failed');
@@ -854,13 +883,21 @@ export const DataProvider = ({ children }) => {
                 setIsLoadingData(true);
                 loadData(true).then(() => {
                     setupFirebaseListeners();
+                    // Replay a morgue fetch that was deferred for want of a
+                    // Firebase user (2026-12-15: the load-before-settle race
+                    // 401'd and left morgueRecordsError set with no retry).
+                    if (morgueAuthRetryRef.current) {
+                        morgueAuthRetryRef.current = false;
+                        setMorgueRecordsError(null);
+                        loadMorgueRecords(morgueLastRequestRef.current || { days: MORGUE_WINDOW_DAYS });
+                    }
                 });
             });
         } catch {
             clearTimeout(backstop);
             finish();
         }
-    }, [loadData, setupFirebaseListeners]);
+    }, [loadData, setupFirebaseListeners, loadMorgueRecords]);
 
 
     const cleanupCache = useCallback(() => {
