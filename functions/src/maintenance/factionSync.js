@@ -6,10 +6,30 @@ import { notifyBot } from '../utils/helpers.js';
 // only the mapping + RTDB write, so no UCP credential ever lives in Firebase.
 const RTDB_PATH = '/factions/364/members';
 
+// Single-flight guard: concurrent calls (e.g. two clients' auth-recovery
+// syncs landing on the same instance) join the running sync instead of
+// scraping UCP and posting duplicate "Faction Member Sync Successful" embeds.
+let inFlightSync = null;
+
 /**
  * Syncs faction data from GTA World UCP to Firebase RTDB.
  */
-export const syncFactionMembers = async (triggerSource = 'scheduled') => {
+export const syncFactionMembers = (triggerSource = 'scheduled') => {
+    if (inFlightSync) {
+        console.log(`[Faction Sync] Joining in-flight sync (trigger: ${triggerSource}).`);
+        return inFlightSync;
+    }
+    const run = runFactionSync(triggerSource);
+    const tracked = run.finally(() => {
+        if (inFlightSync === tracked) {
+            inFlightSync = null;
+        }
+    });
+    inFlightSync = tracked;
+    return tracked;
+};
+
+const runFactionSync = async (triggerSource = 'scheduled') => {
     console.log(`[Faction Sync] Starting sync. Trigger: ${triggerSource}`);
 
     try {

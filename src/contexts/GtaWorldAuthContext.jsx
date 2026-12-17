@@ -6,7 +6,7 @@ import { auth } from '../firebase';
 import { ref, onValue } from 'firebase/database';
 import { useAuth } from './AuthContext';
 import { triggerRefreshGtawUser } from '../services/firebaseFunctions';
-import { hasSyncedFactionThisSession, markFactionSyncedThisSession, clearFactionSyncSessionFlag } from '../services/factionSyncGuard';
+import { clearFactionSyncSessionFlag, createFactionSyncTrigger } from '../services/factionSyncGuard';
 import { useInactivityReload } from '../hooks/useInactivityReload';
 import { useNotification } from './NotificationContext.jsx';
 import { logIdentityRefresh } from '../utils/logging';
@@ -222,41 +222,22 @@ export const GtaWorldAuthProvider = ({ children }) => {
 
     const clearError = useCallback(() => setError(null), []);
 
-    // Debounced triggerFactionSync wrapper (per-browser-session guard).
+    // Debounced triggerFactionSync wrapper (per-browser-session + single-flight).
     // The callable was the heaviest function (725 invocations/7d) because every
     // revisit re-ran it. Automatic call sites go through this wrapper: at most
     // ONE sync per browser session (sessionStorage flag), unless the caller
     // passes { force: true } (fresh OAuth login, explicit user/admin refresh,
-    // or stale/missing faction data).
-    const triggerFactionSync = useCallback(async (options = {}) => {
-        const { force = false } = options || {};
-        if (!force && hasSyncedFactionThisSession()) {
-            console.log('[GtaWorldAuthContext] Skipping duplicate faction sync (already synced this browser session).');
-            return { skipped: true };
-        }
-        try {
+    // or stale/missing faction data). The flag is claimed before awaiting and
+    // concurrent calls share one in-flight promise (2026-12-16 duplicate-embed
+    // fix — see factionSyncGuard.js).
+    const factionSyncTriggerRef = useRef(null);
+    if (!factionSyncTriggerRef.current) {
+        factionSyncTriggerRef.current = createFactionSyncTrigger(() => {
             const syncFn = httpsCallable(functions, 'triggerFactionSync');
-            const result = await syncFn();
-            markFactionSyncedThisSession();
-            return result;
-        } catch (err) {
-            // Non-members (and pre-auth callers) are rejected by the server
-            // gate by design — that is a skip, not an error. Callable errors
-            // carry the `functions/` prefix ("functions/permission-denied"),
-            // so match by suffix/inclusion rather than exact code.
-            const code = String(err?.code || '');
-            if (code === 'permission-denied' || code === 'unauthenticated'
-                || code.includes('permission-denied') || code.includes('unauthenticated')) {
-                console.warn('[GtaWorldAuthContext] Faction sync not permitted (non-member or pre-auth) — skipping.');
-                // Remember the skip for this browser session so non-members do
-                // not re-invoke the callable on every automatic path.
-                markFactionSyncedThisSession();
-                return { skipped: true, reason: code };
-            }
-            console.error('[GtaWorldAuthContext] triggerFactionSync failed:', err);
-            throw err;
-        }
-    }, []);
+            return syncFn();
+        });
+    }
+    const triggerFactionSync = factionSyncTriggerRef.current;
 
     // Normalize a raw API character object so it always has a characterName property.
     // The GTA World API returns characters in multiple formats:
