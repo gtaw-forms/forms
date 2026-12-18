@@ -206,6 +206,29 @@ describe('syncRotationFromDiscordRole', () => {
         expect(data['autopsy-requests'].rotation.list).toContain('Jane Doe');
     });
 
+    it('prunes stale LOA entries for people who no longer hold the ME role', async () => {
+        const { db, data } = makeDb({
+            'autopsy-requests': {
+                rotation: { list: ['Alyson Frost', 'Brandy Smith'], position: 0 },
+                'discord-members': { 'alyson frost': '1', 'brandy smith': '4' },
+                loa: {
+                    'brandy smith': true,
+                    'edward baskin': true,
+                    'yuri zhou': true,
+                },
+            },
+        });
+        const client = makeClient([
+            makeRoleMember('1', 'Alyson Frost, M.D | Form Dev'),
+            makeRoleMember('4', 'Brandy Smith, M.D.'),
+        ]);
+
+        const result = await syncRotationFromDiscordRole(db, { client });
+
+        expect(result.prunedLoa.sort()).toEqual(['edward baskin', 'yuri zhou']);
+        expect(data['autopsy-requests'].loa).toEqual({ 'brandy smith': true });
+    });
+
     it('removes departed MEs no longer holding the role', async () => {
         const { db, data } = makeDb({
             'autopsy-requests': {
