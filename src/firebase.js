@@ -1,5 +1,5 @@
 // src/firebase.js
-import { initializeApp } from "firebase/app";
+import { initializeApp, _addOrOverwriteComponent } from "firebase/app";
 import { getDatabase, ref, remove } from "firebase/database"; // Import ref and remove
 import {
     getAuth,
@@ -27,6 +27,34 @@ const firebaseConfig = {
 };
 
 const app = initializeApp(firebaseConfig);
+// Disable Firebase's private "heartbeat" service (2026-12-18 Firefox boot stall).
+// @firebase/app opens IndexedDB `firebase-heartbeat-database` when the service
+// initializes (triggered by getDatabase/getFunctions/getAuth), and Firebase Auth
+// awaits its first read inside `_getAdditionalHeaders()` BEFORE sending ANY auth
+// request (/accounts:signInWithCustomToken). On this Firefox profile that read
+// took ~14s — the refresh returned the custom token in 410ms but no auth request
+// left the browser until 13.9s later, blocking onAuthStateChanged, RTDB listeners
+// and the splash gate despite localStorage-only Auth persistence.
+// Heartbeat is telemetry only (the X-Firebase-Client header); stub it to return
+// '' so Auth never waits on IndexedDB. Private SDK hook, guarded: if a future
+// Firebase version drops it, the default heartbeat runs with no functional loss.
+try {
+    if (typeof _addOrOverwriteComponent === 'function') {
+        _addOrOverwriteComponent(app, {
+            name: 'heartbeat',
+            type: 'PRIVATE',
+            instantiationMode: 'LAZY',
+            multipleInstances: false,
+            serviceProps: {},
+            instanceFactory: () => ({
+                triggerHeartbeat: () => {},
+                getHeartbeatsHeader: async () => '',
+            }),
+        });
+    }
+} catch (error) {
+    console.warn('[Firebase] Could not disable heartbeat IndexedDB service (continuing):', error?.message || error);
+}
 const database = getDatabase(app);
 // Auth persistence is localStorage-first and NEVER IndexedDB
 // (2026-12-12, docs/firefox-boot-stall-2026-12-01.md §14): the default

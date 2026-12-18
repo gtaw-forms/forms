@@ -64,7 +64,7 @@ export const isCoronerMember = (member) => CORONER_KEYWORDS.some((kw) => (member
 
 export const DataProvider = ({ children }) => {
     const { user, isAuthenticated } = useGtaWorldAuth();
-        const { showNotification, removeNotification } = useNotification();
+        const { showNotification } = useNotification();
     useInactivityReload(); // singleton timers side effect; return value was telemetry-only
         const [factionsData, setFactionsData] = useState({});
     const [agencyDataStore, setAgencyDataStore] = useState({});
@@ -786,10 +786,11 @@ export const DataProvider = ({ children }) => {
             return;
         }
     
-        let loadingNotificationId;
+        // The app-wide boot loading toast (src/index.jsx Root, driven by
+        // isLoadingData) covers this fetch — keep the detailed segment list in
+        // the console only so the user sees one clear "Data Loading" alert.
+        console.debug(`[DataContext] Fetching ${segmentsToFetch.join(', ')} from server...`);
         try {
-            loadingNotificationId = showNotification(`Fetching ${segmentsToFetch.join(', ')} from server...`, 'spinner fa-spin', 0);
-            
             const promises = segmentsToFetch.map(segment => get(ref(database, resolveFormsPath(segment))).then(snapshot => ({ segment, snapshot })));
             const results = await Promise.allSettled(promises);
     
@@ -836,13 +837,10 @@ export const DataProvider = ({ children }) => {
         } finally {
             setIsLoadingData(false);
             setIsLoadingData(false);
-            if (loadingNotificationId) {
-                removeNotification(loadingNotificationId);
-            }
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- dataLoaded/getCacheKey/isCacheValid/updateStateWithData intentionally omitted: per-render helpers plus load-guard state; adding them invalidates loadData every render so the mount-guarded init effect tears down live Firebase listeners without re-attaching.
     }, [
-        showNotification, removeNotification, updateCacheSegment, // Added updateCacheSegment
+        showNotification, updateCacheSegment, // Added updateCacheSegment
         setFactionsData, setAgencyDataStore, setSelectOptions,
         setIsLoadingData, setFormsData,
         isAuthenticated, user

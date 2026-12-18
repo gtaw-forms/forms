@@ -18,6 +18,8 @@ import { DataProvider } from './contexts/DataContext.jsx';
 import { ModalProvider } from './contexts/ModalProvider.jsx';
 import { useNotification } from './contexts/NotificationContext';
 import { useAuth } from './contexts/AuthContext.jsx';
+import useGtaWorldAuth from './hooks/useGtaWorldAuth';
+import { useData } from './contexts/DataContext';
 import * as Sentry from "@sentry/react";
 import ErrorBoundary from './components/UI/ErrorBoundary';
 import { loadMark } from './utils/loadTiming';
@@ -221,6 +223,21 @@ window.addEventListener('unhandledrejection', (event) => {
 const Root = () => {
     const { showNotification, removeNotification } = useNotification();
     const { isLoading: authLoading } = useAuth();
+    const { isLoading: gtawLoading, credentialsLoading } = useGtaWorldAuth();
+    const { isLoadingData } = useData();
+    const bootLoading = authLoading || gtawLoading || credentialsLoading || isLoadingData;
+
+    // Boot loading notice (2026-12-18): a cached-session arrival paints the app
+    // shell immediately while auth restores and DataContext loads in the
+    // background; without this the user briefly sees an empty sidebar /
+    // "Select a form from the sidebar". Show a clear sticky spinner toast until
+    // auth + data are ready. One owner for the message — DataContext's old
+    // per-segment loading toast was folded into this.
+    useEffect(() => {
+        if (!bootLoading) return undefined;
+        const id = showNotification('Data Loading, please wait...', 'spinner fa-spin', 0, { key: 'boot-data-loading' });
+        return () => removeNotification(id);
+    }, [bootLoading, showNotification, removeNotification]);
 
     useEffect(() => {
         const checkSentryConnectivity = async () => {
