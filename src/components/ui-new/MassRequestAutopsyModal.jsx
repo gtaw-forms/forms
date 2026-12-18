@@ -15,6 +15,8 @@ import {
     toMassRequestBodies,
 } from '../../utils/autopsyRequest';
 import AutopsyGuidelinesModal from './AutopsyGuidelinesModal';
+import HolidayAutopsyConfirmationModal from './HolidayAutopsyConfirmationModal';
+import { isHolidayMode } from '../../utils/holidayMode';
 
 const inputStyle = {
     width: '100%', background: 'var(--bg-surface)', border: '1px solid var(--border)',
@@ -146,6 +148,7 @@ const MassRequestAutopsyModal = ({ show, onClose, records = [], showNotification
     const [synopsis, setSynopsis] = useState('');
     const [causeDetail, setCauseDetail] = useState('');
     const [showGuidelines, setShowGuidelines] = useState(false);
+    const [showHolidayConfirm, setShowHolidayConfirm] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const seededRef = useRef(false);
 
@@ -156,9 +159,10 @@ const MassRequestAutopsyModal = ({ show, onClose, records = [], showNotification
     // Seed once per open. Records/props can change while editing (selection
     // updates in the list behind the modal) — never clobber user input.
     useEffect(() => {
-        if (!show) { seededRef.current = false; return; }
+        if (!show) { seededRef.current = false; setShowHolidayConfirm(false); return; }
         if (seededRef.current) return;
         seededRef.current = true;
+        setShowHolidayConfirm(false);
         setBodies(toMassRequestBodies(records));
         setIncidentLabel('');
         setRequesterName(characterName || '');
@@ -213,7 +217,7 @@ const MassRequestAutopsyModal = ({ show, onClose, records = [], showNotification
         setBodies(list => list.filter((_, i) => i !== index));
     };
 
-    const handleSubmit = async () => {
+    const submitRequest = async () => {
         if (lspdBlocked) {
             showNotification?.(LSPD_MASS_BLOCK_MESSAGE, 'error');
             return;
@@ -237,6 +241,22 @@ const MassRequestAutopsyModal = ({ show, onClose, records = [], showNotification
         } finally {
             setSubmitting(false);
         }
+    };
+
+    const handleSubmit = async () => {
+        if (lspdBlocked) {
+            showNotification?.(LSPD_MASS_BLOCK_MESSAGE, 'error');
+            return;
+        }
+        if (missing.length) {
+            showNotification?.(`Complete required fields: ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? '…' : ''}`, 'warning');
+            return;
+        }
+        if (isHolidayMode()) {
+            setShowHolidayConfirm(true);
+            return;
+        }
+        await submitRequest();
     };
 
     const seedWarning = records.length > MAX_MASS_BODIES
@@ -386,6 +406,11 @@ const MassRequestAutopsyModal = ({ show, onClose, records = [], showNotification
             </div>
 
             <AutopsyGuidelinesModal show={showGuidelines} onClose={() => setShowGuidelines(false)} />
+            <HolidayAutopsyConfirmationModal
+                show={showHolidayConfirm}
+                onConfirm={() => { setShowHolidayConfirm(false); submitRequest(); }}
+                onCancel={() => setShowHolidayConfirm(false)}
+            />
         </div>
     );
 };

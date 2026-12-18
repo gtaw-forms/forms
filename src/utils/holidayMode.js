@@ -1,0 +1,40 @@
+/**
+ * holidayMode.js (web) — PHMC autopsy holiday mode (2026-27).
+ *
+ * Mirrors discord-bot/services/holidayMode.js (separate deploy trees).
+ * Window (UTC): 2026-12-20 00:01 UTC through 2027-01-01 17:00 UTC.
+ * Auto-expires by date — no runtime toggle needed.
+ *
+ * Pure module (no React/Firebase), unit-tested.
+ */
+
+export const HOLIDAY_START_MS = Date.UTC(2026, 11, 20, 0, 1, 0); // 2026-12-20 00:01 UTC
+export const HOLIDAY_END_MS = Date.UTC(2027, 0, 1, 17, 0, 0); // 2027-01-01 17:00 UTC
+export const HOLIDAY_WARNING_SECONDS = 10;
+
+export function isHolidayMode(atMs = Date.now()) {
+    const ms = typeof atMs === 'number' ? atMs : new Date(atMs).getTime();
+    return Number.isFinite(ms) && ms >= HOLIDAY_START_MS && ms < HOLIDAY_END_MS;
+}
+
+export function effectiveDeadlineMs(baseMs, limitHours) {
+    const base = typeof baseMs === 'number' ? baseMs : new Date(baseMs).getTime();
+    const hours = Number(limitHours);
+    if (!Number.isFinite(base) || !Number.isFinite(hours) || hours <= 0) return NaN;
+    if (isHolidayMode(base)) return HOLIDAY_END_MS + hours * 3600000;
+    return base + hours * 3600000;
+}
+
+export function effectiveDeadlineUnix(baseMs, limitHours) {
+    const ms = effectiveDeadlineMs(baseMs, limitHours);
+    return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+}
+
+export const HOLIDAY_WARNING_TITLE = 'PHMC Holiday Mode — Please Read Before Submitting';
+export const HOLIDAY_WARNING_BUTTON = 'I UNDERSTAND';
+export const HOLIDAY_WARNING_PARAGRAPHS = [
+    'Please note that PHMC Coroners are under HOLIDAY MODE. Your autopsy will be ACKNOWLEDGED, but it will be handled in the NEW YEAR.',
+    'Rare exemptions may be given for cases of critical urgency; these will be handled on a case-by-case basis, subject to PHMC Coroner Command review.',
+    'HOLIDAY PERIOD: 20th of December 2026 (00:01 UTC) until 1st of January 2027 (5:00 PM UTC). Autopsies submitted during this time will be ACKNOWLEDGED, but PROCESSED AFTER the 1st of January.',
+    'Requests for exemptions shall be forwarded to either Jade Stewart or Alyson Frost.',
+];

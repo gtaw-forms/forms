@@ -12,6 +12,8 @@ import {
     buildPrivateAutopsyRequestPayload,
 } from '../../utils/autopsyRequest';
 import AutopsyGuidelinesModal from './AutopsyGuidelinesModal';
+import HolidayAutopsyConfirmationModal from './HolidayAutopsyConfirmationModal';
+import { isHolidayMode } from '../../utils/holidayMode';
 
 const inputStyle = {
     width: '100%', background: 'var(--bg-surface)', border: '1px solid var(--border)',
@@ -48,6 +50,7 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
     const [causeDetail, setCauseDetail] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const [showGuidelines, setShowGuidelines] = useState(false);
+    const [showHolidayConfirm, setShowHolidayConfirm] = useState(false);
     const [showDecedent, setShowDecedent] = useState(false);
     const [agencyForum, setAgencyForum] = useState('');
     const [forumAccountUrl, setForumAccountUrl] = useState('');
@@ -79,6 +82,7 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
             setShowDecedent(false);
             setAgencyForum('');
             setForumAccountUrl('');
+            setShowHolidayConfirm(false);
         }
     }, [show]);
 
@@ -171,7 +175,7 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
         if (privateJustification.trim().length < PRIVATE_JUSTIFICATION_MIN) missingRequired.push('Private justification');
     }
 
-    const handleSubmit = async () => {
+    const submitRequest = async () => {
         // Backstop (button is disabled while invalid, but never trust UI alone).
         if (missingRequired.length) {
             showNotification(`Required fields missing: ${missingRequired.join(', ')}.`, 'warning');
@@ -252,6 +256,22 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
         } finally {
             setSubmitting(false);
         }
+    };
+
+    const handleSubmit = async () => {
+        if (missingRequired.length) {
+            showNotification(`Required fields missing: ${missingRequired.join(', ')}.`, 'warning');
+            return;
+        }
+        if (isPrivate && !privateAllowed) {
+            showNotification('Private autopsies are available to law enforcement requesters only.', 'error');
+            return;
+        }
+        if (isHolidayMode()) {
+            setShowHolidayConfirm(true);
+            return;
+        }
+        await submitRequest();
     };
 
     const section = (title, extra) => (
@@ -479,6 +499,11 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
 
             {/* Nested — shared Autopsy Guidelines modal */}
             <AutopsyGuidelinesModal show={showGuidelines} onClose={() => setShowGuidelines(false)} />
+            <HolidayAutopsyConfirmationModal
+                show={showHolidayConfirm}
+                onConfirm={() => { setShowHolidayConfirm(false); submitRequest(); }}
+                onCancel={() => setShowHolidayConfirm(false)}
+            />
         </div>
     );
 };
