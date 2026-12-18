@@ -350,6 +350,8 @@ export default function MigrationUI() {
     if (entry?.caseUrl || entry?.topicUrl) updates.caseUrl = entry.caseUrl || entry.topicUrl;
     if (p.timeOfDeath) updates.timeOfDeath = p.timeOfDeath;
     if (p.dateOfDeath) updates.dateTime = p.dateOfDeath;
+    const deathDateTime = morgue?.timeOfDeath || morgue?.timeOfDeathISO || p.timeOfDeath;
+    if (deathDateTime) updates.dateTimeOfDeath = deathDateTime;
     if (morgue?.caseId) updates.morgueCaseId = String(morgue.caseId);
 
     setDrafts((prev) => {
@@ -357,7 +359,7 @@ export default function MigrationUI() {
       [
         'decedentName', 'decedentOOC', 'Requester', 'sex', 'placeOfDeath', 'dnaProfile',
         'bacLevel', 'narcoticTraces', 'externalExamination', 'department', 'assignedTo',
-        'caseNumber', 'caseUrl', 'timeOfDeath', 'morgueCaseId', 'synopsis',
+        'caseNumber', 'caseUrl', 'timeOfDeath', 'dateTimeOfDeath', 'morgueCaseId', 'synopsis',
       ].forEach((key) => { cleared[key] = ''; });
       cleared.anatomicSummaryListItems = [];
       cleared.casings = [];

@@ -8,6 +8,7 @@ import { Row } from './ReportDetail';
 
 export const emptyAutopsyValues = () => ({
   decedentName: '', decedentOOC: '', sex: '', dnaProfile: '', placeOfDeath: '',
+  dateTimeOfDeath: '',
   autopsyStartTime: '', caseStatusOptions: 'COMPLETED',
   deathCausesListItems: [''], causeOfDeath: '', deathType: 'Homicide',
   anatomicSummaryListItems: [''], externalExamination: '', RadiologyResult: '',
@@ -81,6 +82,7 @@ export default function CreateAutopsy({
       sex: r.sex || v.sex,
       dnaProfile: r.dnaProfile || v.dnaProfile,
       placeOfDeath: r.location || v.placeOfDeath,
+      dateTimeOfDeath: r.timeOfDeath || r.timeOfDeathISO || v.dateTimeOfDeath,
       deathCausesListItems: findings.length ? findings : v.deathCausesListItems,
       anatomicSummaryListItems: findings.length ? findings : v.anatomicSummaryListItems,
       externalExamination: r.physicalDescription ? `Morgue description:\n${r.physicalDescription}` : v.externalExamination,
@@ -220,6 +222,9 @@ export default function CreateAutopsy({
                 <input type="text" value={v.placeOfDeath} placeholder="Street / Area Name" onChange={(e) => set({ ...v, placeOfDeath: e.target.value })} />
                 <MapButton onClick={map.open} />
               </div>
+            </Field>
+            <Field label="DATE AND TIME OF DEATH">
+              <input type="text" value={v.dateTimeOfDeath || ''} placeholder="e.g. 15/OCT/2026 14:30" onChange={(e) => set({ ...v, dateTimeOfDeath: e.target.value })} />
             </Field>
             <Field label="DATE OF AUTOPSY">
               <div className="input-row">

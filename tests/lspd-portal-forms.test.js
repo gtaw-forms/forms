@@ -23,6 +23,7 @@ import {
   buildMassFatalityPayload,
   detectReceipt,
   isImgurUrl,
+  shouldSkipOptionalMissingField,
   formatPortalErrors,
   applyPortalFieldLimit,
   normalizePortalText,
@@ -55,6 +56,7 @@ const autopsyData = (over = {}) => ({
   decedentName: 'Tom Beckett',
   decedentOOC: 'TomB_22',
   autopsyStartTime: '2026-10-15T14:30:00',
+  dateTimeOfDeath: 'Thursday, 15 October 2026 14:30:00',
   dnaProfile: 'DNA-3A88E1',
   placeOfDeath: 'Strawberry Ave',
   deathCausesListItems: ['Gunshot wound to Chest', 'Hemothorax, Bilateral'],
@@ -200,9 +202,15 @@ describe('lspdPortalForms — anchor coverage (driver tables match builders)', (
     }
     const me = buildMedicalExaminerPayload(autopsyData(), meCtx());
     expect(me.ok).toBe(true);
+    // LSPD has not shipped the DRDB Date and Time of Death field yet — no
+    // anchor exists until portal recon; the label fallback + skip cover it.
+    const pendingAnchors = new Set(['Date and Time of Death']);
     for (const f of me.fields) {
       if (f.kind === 'rows') continue;
-      expect(FIELD_ANCHORS['medical-examiner'][f.label], `anchor for "${f.label}"`).toBeTruthy();
+      expect(
+        FIELD_ANCHORS['medical-examiner'][f.label] || pendingAnchors.has(f.label),
+        `anchor for "${f.label}"`,
+      ).toBeTruthy();
     }
   });
 
@@ -347,6 +355,43 @@ describe('lspdPortalForms — medical-examiner payload', () => {
     expect(r.ok).toBe(true);
     expect(r.fields.find((f) => f.label === 'Manner of Death').value).toBe('Accident');
     expect(r.fields.find((f) => f.label === 'Metal Objects Extracted').value).toBe('None recovered.');
+  });
+
+  it('maps Date and Time of Death as an optional field with the legacy dateTime fallback', () => {
+    const r = buildMedicalExaminerPayload(autopsyData(), meCtx());
+    expect(r.ok).toBe(true);
+    const field = r.fields.find((f) => f.label === 'Date and Time of Death');
+    expect(field).toMatchObject({
+      kind: 'text',
+      value: 'Thursday, 15 October 2026 14:30:00',
+      required: false,
+      skipIfControlMissing: true,
+    });
+    // Legacy morgue import stored the same value under data.dateTime.
+    const legacy = buildMedicalExaminerPayload(
+      autopsyData({ dateTimeOfDeath: '', dateTime: 'Thursday, 15 October 2026 14:30:00' }),
+      meCtx(),
+    );
+    expect(legacy.ok).toBe(true);
+    expect(legacy.fields.find((f) => f.label === 'Date and Time of Death').value)
+      .toBe('Thursday, 15 October 2026 14:30:00');
+    // Blank stays blank (optional) — never an abort and never a guessed date.
+    const blank = buildMedicalExaminerPayload(
+      autopsyData({ dateTimeOfDeath: '', dateTime: '' }),
+      meCtx(),
+    );
+    expect(blank.ok).toBe(true);
+    expect(blank.fields.find((f) => f.label === 'Date and Time of Death').value).toBe('');
+  });
+
+  it('skips an optional portal field whose control is missing, but never a failed fill', () => {
+    const pending = { label: 'Date and Time of Death', kind: 'text', value: 'x', required: false, skipIfControlMissing: true };
+    expect(shouldSkipOptionalMissingField(pending, { ok: false, reason: 'Control not found for label "Date and Time of Death" (kind text)' })).toBe(true);
+    // A control that exists but failed to fill / read back still fails.
+    expect(shouldSkipOptionalMissingField(pending, { ok: false, reason: 'Field "Date and Time of Death" did not stick' })).toBe(false);
+    expect(shouldSkipOptionalMissingField(pending, { ok: true })).toBe(false);
+    expect(shouldSkipOptionalMissingField({ ...pending, required: true }, { ok: false, reason: 'Control not found for label "x"' })).toBe(false);
+    expect(shouldSkipOptionalMissingField({ ...pending, skipIfControlMissing: false }, { ok: false, reason: 'Control not found for label "x"' })).toBe(false);
   });
 
   it('aborts on unmapped manner, missing link, or missing approver (never invents)', () => {

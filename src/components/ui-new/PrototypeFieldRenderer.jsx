@@ -878,7 +878,12 @@ const PrototypeFieldRenderer = ({
         if (record.location) data.placeOfDeath = sanitizeMorgueText(record.location);
         if (record.dnaProfile) data.dnaProfile = record.dnaProfile;
         if (record.sex) data.sex = record.sex;
-        if (record.timeOfDeath) data.dateTime = record.timeOfDeath;
+        if (record.timeOfDeath) {
+          data.dateTime = record.timeOfDeath;
+          data.dateTimeOfDeath = record.timeOfDeath;
+        } else if (record.timeOfDeathISO) {
+          data.dateTimeOfDeath = record.timeOfDeathISO;
+        }
         if (record.bac) data.bacLevel = record.bac;
         if (record.narcotics) data.narcoticTraces = sanitizeMorgueText(record.narcotics);
         let ext = '** The Morgue Technician provides a written description below of the Decedent  ** ((This section is descriptive purposes only and is automatically generated from the Morgue Records )) **\n\n';
@@ -932,7 +937,7 @@ const PrototypeFieldRenderer = ({
         if (!parsedData) return;
         const fieldsToClear = [
           'caseNumber', 'decedentName', 'decedentOOC', 'sex', 'dnaProfile',
-          'placeOfDeath', 'dateTime', 'deathCausesListItems', 'causeOfDeath',
+          'placeOfDeath', 'dateTime', 'dateTimeOfDeath', 'deathCausesListItems', 'causeOfDeath',
           'deathType', 'anatomicSummaryListItems', 'externalExamination',
           'decedentPhotography', 'photographySectionBBCode', 'RadiologyResult',
           'bacLevel', 'narcoticTraces', 'casings', 'synopsis', 'adminNote',

@@ -280,6 +280,7 @@ function AutopsyDetail({ a }) {
           <Row label="OOC NAME" value={a.decedentOOC} />
           <Row label="SEX" value={a.sex} />
           <Row label="DNA PROFILE" value={a.dnaProfile} />
+          <Row label="DATE AND TIME OF DEATH" value={a.dateTimeOfDeath} />
           <Row label="PLACE OF DEATH" value={a.placeOfDeath} />
           <Row label="DATE OF AUTOPSY" value={formatDateTimeUTC(a.autopsyStartTime)} />
         </div>

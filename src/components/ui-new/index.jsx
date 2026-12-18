@@ -938,7 +938,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
           const clearFields = ['decedentName','decedentOOC','Requester','sex','placeOfDeath','deathType',
             'dnaProfile','bacLevel','narcoticTraces','externalExamination','department',
             'anatomicSummaryListItems','casings','RadiologyResult','synopsis','causeDetail',
-            'causeOfDeath','deathCausesListItems','dateTime','timeOfDeath'];
+            'causeOfDeath','deathCausesListItems','dateTime','timeOfDeath','dateTimeOfDeath'];
           setFormValues(prev => {
             const cleared = { ...prev };
             clearFields.forEach(f => { cleared[f] = ''; });
@@ -959,6 +959,8 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
           if (p.requesterName) updates.Requester = p.requesterName;
           if (p.sex || morgue?.sex) updates.sex = p.sex || morgue.sex;
           if (p.placeOfDeath || morgue?.location) updates.placeOfDeath = p.placeOfDeath || morgue.location;
+          if (morgue?.timeOfDeath) updates.dateTimeOfDeath = morgue.timeOfDeath;
+          else if (morgue?.timeOfDeathISO) updates.dateTimeOfDeath = morgue.timeOfDeathISO;
           if (p.deathType) updates.deathType = (p.deathType || '').toUpperCase() === 'CK' ? 'CK' : 'PK';
           if (morgue?.dnaProfile) updates.dnaProfile = morgue.dnaProfile;
           if (morgue?.bac) updates.bacLevel = morgue.bac;
