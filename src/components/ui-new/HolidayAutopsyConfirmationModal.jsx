@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+    HOLIDAY_DISCORD_URL,
     HOLIDAY_WARNING_BUTTON,
     HOLIDAY_WARNING_SECONDS,
     HOLIDAY_WARNING_TITLE,
@@ -113,6 +114,17 @@ const HolidayAutopsyConfirmationModal = ({ show, onConfirm, onCancel }) => {
                     <p style={{ margin: '0 0 4px' }}>
                         Requests for exemptions shall be forwarded to either <strong style={emphasis}>Jade Stewart</strong> or <strong style={emphasis}>Alyson Frost</strong>.
                     </p>
+                    <div style={{ marginTop: 10, fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                        For holiday updates and exemption questions, join the PHMC Discord:{' '}
+                        <a
+                            href={HOLIDAY_DISCORD_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{ color: 'var(--teal)', fontWeight: 600, textDecoration: 'underline', wordBreak: 'break-all' }}
+                        >
+                            discord.gg/x3hQJ3NTn
+                        </a>
+                    </div>
                 </div>
 
                 {/* Footer / confirmation */}

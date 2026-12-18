@@ -64,6 +64,7 @@ export function effectiveDeadlineUnix(baseMs, limitHours) {
 
 export const HOLIDAY_WARNING_TITLE = 'PHMC Holiday Mode — Please Read Before Submitting';
 export const HOLIDAY_WARNING_BUTTON = 'I UNDERSTAND';
+export const HOLIDAY_DISCORD_URL = 'https://discord.gg/x3hQJ3NTn';
 export const HOLIDAY_WARNING_PARAGRAPHS = [
     'Please note that PHMC Coroners are under HOLIDAY MODE. Your autopsy will be ACKNOWLEDGED, but it will be handled in the NEW YEAR.',
     'Rare exemptions may be given for cases of critical urgency; these will be handled on a case-by-case basis, subject to PHMC Coroner Command review.',
