@@ -21,6 +21,17 @@ export const isIndexedDBCascadeError = (error) => {
     return IDB_CASCADE_PATTERNS.some(re => re.test(message));
 };
 
+// Sentry prints this through console.error when it decides it is running in a
+// browser-extension context (an installed extension exposes chrome.runtime.id
+// to the page) and disables itself. The app is unaffected — Sentry is already
+// off for that user — so the only effect of forwarding it is Discord/archive
+// noise (one Opera user paged 16 times in 5.5h on 2026-12-17). Keep it in the
+// devtools console, never in the error pipeline.
+export const isSentryExtensionWarning = (error) => {
+    const message = String(error?.message ?? error ?? '');
+    return /\[Sentry\] You cannot use Sentry\.init\(\) in a browser extension/i.test(message);
+};
+
 // ---------------------------------------------------------------------------
 // User Context Helpers
 // ---------------------------------------------------------------------------
@@ -327,6 +338,8 @@ export const initConsoleInterceptor = (isSentryBlockedProvider) => {
 
         const message = args.map(serializeConsoleArg).join(' ');
 
+        if (isSentryExtensionWarning(message)) return;
+
         if (isSentryBlocked || message.includes('PHMC') || message.includes('CRITICAL') || isSystemError(message)) {
             if (message.includes('[Discord Error Webhook]')) return;
 
@@ -354,6 +367,8 @@ export const initConsoleInterceptor = (isSentryBlockedProvider) => {
             : isSentryBlockedProvider;
 
         const message = args.map(serializeConsoleArg).join(' ');
+
+        if (isSentryExtensionWarning(message)) return;
 
         if (isSentryBlocked && (message.includes('PHMC') || message.includes('CRITICAL') || message.includes('Security') || isSystemError(message))) {
             if (message.includes('[Discord Error Webhook]')) return;
@@ -433,6 +448,12 @@ export const sendDiscordErrorWebhook = (errorDetails, sentryBlocked = false) => 
     // the startup probe reports it once as a tagged event instead.
     if (isIndexedDBCascadeError(errorMessage)) {
         console.warn('[Discord Error Webhook] Suppressing IndexedDB cascade error:', errorMessage);
+        return;
+    }
+
+    // Sentry's own browser-extension self-warning (Sentry already disabled).
+    if (isSentryExtensionWarning(errorMessage)) {
+        console.warn('[Discord Error Webhook] Suppressing Sentry browser-extension warning:', errorMessage);
         return;
     }
 
