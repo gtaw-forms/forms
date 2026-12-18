@@ -12,8 +12,40 @@ export const HOLIDAY_START_MS = Date.UTC(2026, 11, 20, 0, 1, 0); // 2026-12-20 0
 export const HOLIDAY_END_MS = Date.UTC(2027, 0, 1, 17, 0, 0); // 2027-01-01 17:00 UTC
 export const HOLIDAY_WARNING_SECONDS = 10;
 
-export function isHolidayMode(atMs = Date.now()) {
-    const ms = typeof atMs === 'number' ? atMs : new Date(atMs).getTime();
+const FORCE_STORAGE_KEY = 'phmc_force_holiday_mode';
+
+/**
+ * Dev-only override so the modal can be previewed before/after the window:
+ *   VITE_FORCE_HOLIDAY_MODE=1  (dev server env)
+ *   ?holiday=1                 (persists in localStorage for this origin)
+ *   ?holiday=0                 (clears the local override)
+ * Production builds ignore all of these (import.meta.env.DEV is false).
+ */
+function isHolidayForced() {
+    try {
+        const meta = import.meta.env || {};
+        if (!meta.DEV) return false;
+        if (meta.VITE_FORCE_HOLIDAY_MODE === '1') return true;
+        if (typeof window === 'undefined') return false;
+        const param = new URLSearchParams(window.location.search).get('holiday');
+        if (param === '1') {
+            try { localStorage.setItem(FORCE_STORAGE_KEY, '1'); } catch { /* ignore */ }
+            return true;
+        }
+        if (param === '0') {
+            try { localStorage.removeItem(FORCE_STORAGE_KEY); } catch { /* ignore */ }
+            return false;
+        }
+        return localStorage.getItem(FORCE_STORAGE_KEY) === '1';
+    } catch {
+        return false;
+    }
+}
+
+export function isHolidayMode(atMs) {
+    const explicit = atMs !== undefined;
+    if (!explicit && isHolidayForced()) return true;
+    const ms = explicit ? (typeof atMs === 'number' ? atMs : new Date(atMs).getTime()) : Date.now();
     return Number.isFinite(ms) && ms >= HOLIDAY_START_MS && ms < HOLIDAY_END_MS;
 }
 

@@ -30,6 +30,7 @@ import { buildShortReportUrl } from '../report-share/shareLink';
 import { normalizeRecipients, validateRecipients } from '../../utils/recipients';
 import { CK_OPINION_MIN_MORE_THAN, ckOpinionProblem } from '../../utils/autopsyOpinion';
 import { loadMark, loadSummary, bootLog } from '../../utils/loadTiming';
+import { isDevAuthBypassEnabled } from '../../utils/devMode';
 import TimeDisplay from './TimeDisplay';
 import ServiceStatusTicker from './ServiceStatusTicker';
 import BusinessCardModal from '../UI/BusinessCard';
@@ -1144,6 +1145,12 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
   const charSwitchLogged = useRef(false);
   useEffect(() => {
     const isLocalHost = window.location.hostname === 'localhost';
+    // Dev auth bypass has no Firebase user; RTDB listeners would fail permission
+    // checks — keep the sidebar bell empty instead of erroring.
+    if (isDevAuthBypassEnabled()) {
+      setPendingAutopsies([]);
+      return undefined;
+    }
     // Three indexed feeds, merged by key: open work + submitted cases waiting on
     // a supervisor + cases returned to the ME. A case with completedAt set but
     // auditState changes_requested must still notify, which the old

@@ -12,6 +12,7 @@ import { MORGUE_WINDOW_DAYS, resolveMorgueFetch } from '../utils/morgue';
 export { MORGUE_WINDOW_DAYS };
 import { shouldPurgeStaleLocalStorageKey } from '../utils/staleKeys';
 import { bootLog } from '../utils/loadTiming'; // TEMP-DEBUG (2026-12-10)
+import { isDevAuthBypassEnabled } from '../utils/devMode.js';
 
 // Cache versions below this threshold are considered dead/broken and force a fresh fetch.
 // Bump this after fixing cache-corruption bugs to invalidate all stale client caches.
@@ -786,6 +787,13 @@ export const DataProvider = ({ children }) => {
             return;
         }
     
+        if (isDevAuthBypassEnabled() && !auth.currentUser) {
+            console.warn('[DataContext] Dev auth bypass — skipping remote data fetch (local cache only)');
+            setDataLoaded(true);
+            setIsLoadingData(false);
+            return;
+        }
+
         // The app-wide boot loading toast (src/index.jsx Root, driven by
         // isLoadingData) covers this fetch — keep the detailed segment list in
         // the console only so the user sees one clear "Data Loading" alert.
@@ -1066,7 +1074,10 @@ export const DataProvider = ({ children }) => {
                             // the bypass so devs can test with cached auth.
                             // A background one-shot below (re)attaches + does
                             // a server refresh once Firebase lands late.
-                            if ((isAuthenticated && auth.currentUser) || window.location.hostname === 'localhost') {
+                            if (isDevAuthBypassEnabled() && !auth.currentUser) {
+                                console.log('[DataContext] Dev auth bypass — Firebase listeners skipped.');
+                                sessionStorage.setItem('dataContextInitialized', 'true');
+                            } else if ((isAuthenticated && auth.currentUser) || window.location.hostname === 'localhost') {
                                 console.log('[DataContext] Data load complete. Setting up Firebase listeners.');
                                 sessionStorage.setItem('dataContextInitialized', 'true');
                                 setupFirebaseListeners();

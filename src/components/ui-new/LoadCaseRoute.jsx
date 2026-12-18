@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import NewUIPrototype from './index.jsx';
 import LoginSplash from '../Auth/LoginSplash.jsx';
 import { getCurrentUser } from '../../services/gtaWorldAuth';
+import { isDevAuthBypassEnabled } from '../../utils/devMode';
 
 /**
  * LoadCaseRoute — deep link into a single autopsy body for examination:
@@ -24,6 +25,7 @@ const LoadCaseRoute = () => {
     } catch {
         authed = false;
     }
+    if (isDevAuthBypassEnabled()) authed = true;
     if (!authed) {
         return (
             <LoginSplash

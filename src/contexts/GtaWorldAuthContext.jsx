@@ -11,6 +11,7 @@ import { useInactivityReload } from '../hooks/useInactivityReload';
 import { useNotification } from './NotificationContext.jsx';
 import { logIdentityRefresh } from '../utils/logging';
 import { bootLog, bootNow } from '../utils/loadTiming';
+import { isDevAuthBypassEnabled, DEV_FAKE_USER } from '../utils/devMode.js';
 import {
     initiateGtaWorldLogin,
     handleOAuthCallback,
@@ -50,6 +51,7 @@ const getUrlParams = () => {
 };
 
 export const GtaWorldAuthProvider = ({ children }) => {
+    const devBypass = isDevAuthBypassEnabled();
     const { getIsInactivityWarningTriggered } = useInactivityReload();
     const { showNotification } = useNotification();
     const [user, setUser] = useState(() => {
@@ -740,34 +742,36 @@ export const GtaWorldAuthProvider = ({ children }) => {
         };
     }, [user, firebaseUser, isGoogleAdmin, isStaff, handleLogout, firebaseIsPhmcMember]);
 
+    const effectiveUser = devBypass ? DEV_FAKE_USER : user;
+    const effectiveActiveCharacter = devBypass ? DEV_FAKE_USER.activeCharacter : activeCharacter;
     const value = useMemo(() => ({
-        user,
-        username: user?.username || null,
-        isAuthenticated: !!user,
-        isLoading: isLoading || authLoading,
+        user: effectiveUser,
+        username: effectiveUser?.username || null,
+        isAuthenticated: devBypass ? true : !!user,
+        isLoading: devBypass ? false : (isLoading || authLoading),
         error,
-        isValidatingSession,
-        sessionLostReason,
+        isValidatingSession: devBypass ? false : isValidatingSession,
+        sessionLostReason: devBypass ? null : sessionLostReason,
         login,
         logout: handleLogout,
         processCallback,
         clearError,
-        isFactionMember: (isGoogleAdmin || isStaff) ? true : (firebaseUser ? firebaseIsPhmcMember : checkIsFactionMember()),
-        isPhmcMember: (isGoogleAdmin || isStaff) ? true : (firebaseUser ? firebaseIsPhmcMember : (user?.isFactionMember || false)),
-        accessLevel: isGoogleAdmin ? 'president' : isStaff ? 'staff' : (firebaseUser ? firebaseAccessLevel : (user?.accessLevel || 'none')),
-        permissions: (isGoogleAdmin || isStaff) ? ['admin_full_access', 'database_access', 'superadmin_access', 'upload_faction_data', 'manage_all_reports', 'manage_webhooks'] : (firebaseUser ? firebasePermissions : (user?.permissions || [])),
-        factionData: activeCharacter,
-        factionRank: activeCharacter?.scriptRank || 0,
-        characterName: activeCharacter?.characterName || null,
-        swappableCharacters,
+        isFactionMember: devBypass ? true : ((isGoogleAdmin || isStaff) ? true : (firebaseUser ? firebaseIsPhmcMember : checkIsFactionMember())),
+        isPhmcMember: devBypass ? true : ((isGoogleAdmin || isStaff) ? true : (firebaseUser ? firebaseIsPhmcMember : (user?.isFactionMember || false))),
+        accessLevel: devBypass ? 'member' : (isGoogleAdmin ? 'president' : isStaff ? 'staff' : (firebaseUser ? firebaseAccessLevel : (user?.accessLevel || 'none'))),
+        permissions: devBypass ? [] : ((isGoogleAdmin || isStaff) ? ['admin_full_access', 'database_access', 'superadmin_access', 'upload_faction_data', 'manage_all_reports', 'manage_webhooks'] : (firebaseUser ? firebasePermissions : (user?.permissions || []))),
+        factionData: effectiveActiveCharacter,
+        factionRank: effectiveActiveCharacter?.scriptRank || 0,
+        characterName: effectiveActiveCharacter?.characterName || null,
+        swappableCharacters: devBypass ? [] : swappableCharacters,
         swapCharacter,
-        canSwapCharacters: swappableCharacters.length > 0,
+        canSwapCharacters: devBypass ? false : swappableCharacters.length > 0,
         updateFactionData,
         triggerFactionSync,
-        credentialsLoading,
-        identityRefreshStatus,
+        credentialsLoading: devBypass ? false : credentialsLoading,
+        identityRefreshStatus: devBypass ? 'idle' : identityRefreshStatus,
     }), [
-        user, isLoading, authLoading, error, isValidatingSession, sessionLostReason, login, handleLogout, processCallback,
+        devBypass, effectiveUser, effectiveActiveCharacter, user, isLoading, authLoading, error, isValidatingSession, sessionLostReason, login, handleLogout, processCallback,
         clearError, isGoogleAdmin, isStaff, firebaseUser, firebaseIsPhmcMember, firebaseAccessLevel,
         firebasePermissions, activeCharacter, swappableCharacters, swapCharacter, updateFactionData,
         triggerFactionSync, credentialsLoading, identityRefreshStatus
