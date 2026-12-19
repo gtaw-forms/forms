@@ -8,6 +8,7 @@ import { useData } from '../contexts/DataContext';
 import { comprehensiveSanitize } from '../utils/textUtils';
 import { isLocalPreview } from '../components/migration-ui/viewModel';
 import { filterDemoRecords, findDemoRecordPayload } from '../components/migration-ui/demoData';
+import { dedupeReports } from '../utils/reportIdentity';
 
 // Note: all non-scheduled reads go through the VPS after the Task 3b
 // cutover — no RTDB report paths are read here anymore.
@@ -87,6 +88,10 @@ export const useReportLoader = () => {
                 allReports.push(...schedReports);
             }
 
+            // VPS keys are sanitised (no parens) while scheduledReports keeps
+            // the raw key — collapse same-timestamp duplicates (prefer the
+            // live RTDB row).
+            allReports = dedupeReports(allReports);
             removeNotification(loadingNotifId);
 
             // Local preview with nothing on record: serve clearly-labelled
@@ -106,17 +111,11 @@ export const useReportLoader = () => {
             if (allReports.length > 0 || append) {
                 allReports.sort((a, b) => b.timestamp - a.timestamp);
                 if (append) {
-                    // Append page: merge with existing, de-dupe by key.
+                    // Append page: merge with existing, de-dupe by report identity
+                    // (VPS sanitised key vs RTDB raw key for the same timestamp).
                     // Functional update avoids a stale closure over savedReports.
                     setSavedReports(prev => {
-                        const seen = new Set();
-                        const merged = [];
-                        for (const r of [...prev, ...allReports]) {
-                            const k = `${r._src}:${r.key}`;
-                            if (seen.has(k)) continue;
-                            seen.add(k);
-                            merged.push(r);
-                        }
+                        const merged = dedupeReports([...prev, ...allReports]);
                         merged.sort((a, b) => b.timestamp - a.timestamp);
                         return merged;
                     });

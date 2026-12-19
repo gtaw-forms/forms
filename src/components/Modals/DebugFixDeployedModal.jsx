@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Spinner } from 'react-bootstrap';
+import { dedupeReports } from '../../utils/reportIdentity';
 
 const FORM_LABELS = {
     autopsy: 'Autopsy Report',
@@ -17,18 +18,8 @@ const statusColor = (status) => {
     return 'var(--text-muted)';
 };
 
-/** Keep one row per report key, preferring the RTDB scheduled copy for edits. */
-function normalizeReports(list = []) {
-    const byKey = new Map();
-    for (const r of list || []) {
-        if (!r || !r.key) continue;
-        const prev = byKey.get(r.key);
-        if (!prev) { byKey.set(r.key, r); continue; }
-        if (r._src === 'scheduled' && prev._src !== 'scheduled') { byKey.set(r.key, r); continue; }
-        if (prev._src === r._src && (Number(r.timestamp) || 0) > (Number(prev.timestamp) || 0)) byKey.set(r.key, r);
-    }
-    return [...byKey.values()].sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
-}
+const normalizeReports = (list = []) => dedupeReports(list)
+    .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
 
 /**
  * DEBUG - Fix Broken Deploys.
