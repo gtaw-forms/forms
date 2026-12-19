@@ -7,6 +7,7 @@ import { evaluateFieldVisibility } from '../../utils/formValidation';
 import { findStaticAgency, isPortalAgency, portalLoginUrl } from '../../utils/bbcodeHelpers';
 import { resolveEmployeeCredentials } from '../../utils/identityUtils';
 import { oocFromParsedName } from '../../utils/doePlaceholders';
+import { pickMorgueMatch } from '../../utils/morgueMatch';
 import useBbcodeGenerator from '../../hooks/useBbcodeGenerator';
 import { useFormSaver } from '../../hooks/useFormSaver';
 import { useReportAttachment } from '../../hooks/useReportAttachment';
@@ -1076,24 +1077,11 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
           // Full history: windowed/archive working sets must not gate matching.
           const result = await ensureFullMorgueRecords();
           const records = result?.records || (Array.isArray(result) ? result : Object.values(result || {}));
-          // OOC term: entry.oocName, else the ((OOC)) inside the parsed
-          // "Decedent Name" — a hand-written title can omit it from the entry
-          // while Section 2 still carries it (t=10364 / Case 538), and without
-          // it the morgue record "Unknown (( Ilya Baranov ))" never matches.
-          const parsedOoc = oocFromParsedName(entry.parsed?.decedentName);
-          const terms = [String(entry.oocName || parsedOoc || '').toLowerCase(), String(entry.name || '').toLowerCase()].filter(Boolean);
-          let bestScore = 0;
-          for (const rec of records) {
-            const rn = String(rec.name || '').toLowerCase();
-            for (const t of terms) {
-              if (!t) continue;
-              let s = 0;
-              if (rn === t) s = 999;
-              else if (rn.includes(t) || t.includes(rn)) s = 100 + t.length;
-              else continue;
-              if (s > bestScore) { bestScore = s; bestMatch = rec; }
-            }
-          }
+          // Same real-name-aware scoring as the Assigned Autopsies modal: the
+          // OOC name is recovered from parsed.decedentName when the title
+          // omitted it (t=10364 / Case 538), "Unknown" is never a match term,
+          // and AM/PM times are compared in 24h.
+          ({ bestMatch } = pickMorgueMatch(entry, records));
         } catch (morgueErr) {
           console.warn('[autoLoad] Morgue match failed:', morgueErr?.message || morgueErr);
         }

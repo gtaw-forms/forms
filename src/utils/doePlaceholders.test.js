@@ -2,7 +2,7 @@
 // "Trinity Dalton (J. DOE)" + title "(DOE and DOE)" filed cases as
 // "Trinity Dalton J. DOE ((DOE and DOE))" and poisoned match tokens).
 import { describe, it, expect } from 'vitest';
-import { isDoePlaceholder, stripDoePlaceholders, matchTerms, isUsableToken, oocFromParsedName } from './doePlaceholders';
+import { isDoePlaceholder, isNonIdentityPlaceholder, stripDoePlaceholders, matchTerms, isUsableToken, oocFromParsedName } from './doePlaceholders';
 
 describe('isDoePlaceholder', () => {
     it.each([
@@ -21,6 +21,22 @@ describe('isDoePlaceholder', () => {
         ['Trinity Dalton', false],
         ['Doey McDoeface', false],
     ])('%s -> %s', (v, want) => expect(isDoePlaceholder(v)).toBe(want));
+});
+
+describe('isNonIdentityPlaceholder', () => {
+    it.each([
+        ['Unknown', true],
+        ['Unknown ()', true],
+        ['Unidentified Male', true],
+        ['N/A', true],
+        ['John Doe', true],
+        ['', true],
+    ])('%s -> %s', (v, want) => expect(isNonIdentityPlaceholder(v)).toBe(want));
+
+    it.each([
+        ['Dequan Brown', false],
+        ['Jack Sanchez', false],
+    ])('%s -> %s', (v, want) => expect(isNonIdentityPlaceholder(v)).toBe(want));
 });
 
 describe('stripDoePlaceholders', () => {
@@ -46,6 +62,11 @@ describe('matchTerms', () => {
     it('returns [] when nothing usable remains', () => {
         expect(matchTerms('(J. DOE)', '')).toEqual([]);
         expect(matchTerms('', '')).toEqual([]);
+    });
+    it('drops the generic Unknown placeholder and keeps the real OOC name', () => {
+        expect(matchTerms('Unknown', 'Dequan Brown')).toEqual(['dequan brown']);
+        expect(matchTerms('Unknown', '')).toEqual([]);
+        expect(matchTerms('Unidentified Male', 'Jack Sanchez')).toEqual(['jack sanchez']);
     });
 });
 

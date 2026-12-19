@@ -2,7 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { database } from '../../firebase';
 import { ref, onValue, get, query, orderByChild, equalTo, push } from 'firebase/database';
 import { getUserOAuthIdentity } from '../../utils/logging';
-import { matchTerms, isUsableToken, oocFromParsedName } from '../../utils/doePlaceholders';
+import { oocFromParsedName } from '../../utils/doePlaceholders';
+import { pickMorgueMatch } from '../../utils/morgueMatch';
 import { AUDIT_VISIBLE_STATES, normalizeAuditState } from '../../utils/autopsyAuditStatus';
 import AuditStatusChip from '../ui-new/AuditStatusChip';
 
@@ -213,45 +214,12 @@ const AssignedAutopsiesModal = ({ show, onClose, onLoadCase, factionsData, loadM
     // ── Helpers ──
     const isLocalHost = window.location.hostname === 'localhost';
 
-    const parseTimeToMinutes = (t) => {
-        if (!t) return null;
-        const m = t.match(/^(\d{1,2}):(\d{2})/);
-        return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : null;
-    };
-
     const mockMorgueRecords = [
         { caseId: 'MOCK-2026-001', name: 'Marcus Johnson', causeOfDeath: 'Gunshot wound to the chest', location: 'Davis Avenue', timeOfDeath: '10/JUL/2026 22:45' },
         { caseId: 'MOCK-2026-002', name: 'Sarah Chen', causeOfDeath: 'Blunt force trauma', location: 'Paleto Bay', timeOfDeath: '09/JUL/2026 03:15' },
         { caseId: 'MOCK-2026-003', name: 'James Smith', causeOfDeath: 'Asphyxiation', location: 'Bolingbroke Penitentiary', timeOfDeath: '08/JUL/2026 14:30' },
         { caseId: 'MOCK-2026-004', name: 'Elena Rodriguez', causeOfDeath: 'Stab wound', location: 'Rockford Hills', timeOfDeath: '07/JUL/2026 19:50' },
     ];
-
-    /**
-     * Typo-tolerant haystack check for morgue matching: whole term first,
-     * then EVERY word must appear (or a one-swap/one-drop variant of it —
-     * catches requester typos like "Autospy Test"). The existing score
-     * bonuses (location/date/time) still guard against weak cross-matches.
-     */
-    const haystackMatchesTerm = (hay, term) => {
-        if (!term) return false;
-        if (hay.includes(term)) return true;
-        // Placeholder iterations (john/jane/doe/unknown) never count, even as
-        // substrings — "John Doe" must not match "Unknown (( John Weber ))".
-        // (Empty after filtering matches nothing — [].every() is vacuously true.)
-        const words = term.split(/\s+/).filter(isUsableToken);
-        if (words.length === 0) return false;
-        return words.every(w => {
-            const variants = new Set([w]);
-            for (let i = 0; i < w.length - 1; i++) {
-                if (w[i] !== w[i + 1]) variants.add(w.slice(0, i) + w[i + 1] + w[i] + w.slice(i + 2));
-            }
-            for (let i = 0; i < w.length; i++) {
-                const v = w.slice(0, i) + w.slice(i + 1);
-                if (v.length >= 4) variants.add(v);
-            }
-            return [...variants].some(v => hay.includes(v));
-        });
-    };
 
     // ── Morgue-match monitor ──
     // Pushes every Load attempt (hit, miss AND error) to `morgueMatchLogs/` —
@@ -325,108 +293,10 @@ const AssignedAutopsiesModal = ({ show, onClose, onLoadCase, factionsData, loadM
                 ? { records: mockMorgueRecords }
                 : await loadFull();
             const records = result?.records || (Array.isArray(result) ? result : Object.values(result || {}));
-            // The VPS API returns newest-first, but DataContext re-keys records into a
-            // plain object by numeric caseId — and Object.values() iterates integer-like
-            // keys in ASCENDING order (oldest-first). Same-name repeat decedents then tie
-            // on score and the OLDEST wins via the strict `>` below (e.g. Lukas Adomaitis:
-            // 74896 beat 82864 at 110-110). Restore newest-first so ties break toward the
-            // latest death.
-            const ordered = [...records].sort((a, b) => (b.lastUpdated || 0) - (a.lastUpdated || 0));
-            // DOE-aware terms: placeholders ("J. DOE", "DOE and DOE", bare
-            // "John Doe") are never identities and must not match — t=10328
-            // filed "Trinity Dalton J. DOE ((DOE and DOE))" and its "doe"/"and"
-            // tokens false-positived across unrelated records.
-            const terms = matchTerms(entry.name, entry.oocName);
-            let bestMatch = null;
-            let bestScore = 0;
-            const p = entry?.parsed || {};
-            const parsedLoc = (p.placeOfDeath || '').toLowerCase();
-            const parsedDate = (p.dateOfDeath || '').toLowerCase();
-
-            const recScores = new Map(); // caseKey -> { rec, score } (max across terms)
-            // Calendar-day mismatch penalty: a record stamped on a different
-            // day than the request DOD sinks it, even if the name/location
-            // match (e.g. same "Unknown" decedents a day apart). Both sides
-            // must parse — missing/unparseable dates stay neutral.
-            const MON = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
-            let reqDay = null;
-            {
-                const dm0 = parsedDate.match(/(\d{1,2})\/([a-z]+)\/(\d{4})/i);
-                if (dm0 && MON[dm0[2].toLowerCase().substring(0, 3)] !== undefined) {
-                    reqDay = `${dm0[3]}-${String(MON[dm0[2].toLowerCase().substring(0, 3)] + 1).padStart(2, '0')}-${dm0[1].padStart(2, '0')}`;
-                }
-            }
-            const recDay = (rec) => {
-                const t = Date.parse(rec.timeOfDeath || '');
-                if (isNaN(t)) return null;
-                const d = new Date(t);
-                return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-            };
-            for (const rec of ordered) {
-                const recKey = String(rec.caseId ?? rec.firebaseKey ?? rec.name ?? '');
-                const rn = (rec.name || '').toLowerCase();
-                const rDay = recDay(rec);
-                const dateClash = !!(reqDay && rDay && reqDay !== rDay);
-                for (const t of terms) {
-                    if (!t) continue;
-                    let s = 0;
-                    if (rn === t) { s = 999; }
-                    // Substring hits scale with the matched term's length so a
-                    // full OOC-name match ("joseph ruggiero") always outscores
-                    // the generic IC fallback ("unknown") on the same record.
-                    else if (rn.includes(t)) { s = Math.max(rn.length, 60) + t.length * 10; }
-                    else if (t.includes(rn)) { s = Math.max(t.length, 60) + rn.length * 10; }
-                    else if (haystackMatchesTerm(rn, t)) { s = Math.max(rn.length, 55) + t.length * 5; }
-                    else continue;
-
-                    const cause = (rec.causeOfDeath || '').toLowerCase();
-                    const loc = (rec.location || '').toLowerCase();
-                    if (cause.includes('death reason missing') || (cause.includes('missing') && cause.includes('ck'))) s -= 200;
-                    if (loc.includes('location unknown') || loc === 'unknown') s -= 100;
-                    if (parsedLoc) {
-                        if (loc.includes(parsedLoc.slice(0, 10)) || (parsedLoc.split(',')[0].trim() && loc.includes(parsedLoc.split(',')[0].trim().toLowerCase()))) s += 50;
-                        else {
-                            const parsedTerms = parsedLoc.split(/[,;\s]+/).filter(Boolean);
-                            const locTerms = loc.split(/[,;\s-]+/).filter(t => t.length > 3);
-                            const overlap = locTerms.some(lt => parsedTerms.includes(lt));
-                            if (overlap) s += 50;
-                        }
-                    }
-                    if (parsedDate) {
-                        const dm = parsedDate.match(/(\d{1,2})\/([a-z]+)\/(\d{4})/i);
-                        if (dm) {
-                            const day = dm[1].padStart(2, '0');
-                            const year = dm[3];
-                            const mAbbr = dm[2].toLowerCase().substring(0, 3);
-                            const rt = (rec.timeOfDeath || '').toLowerCase();
-                            if (rt.includes(day) && rt.includes(year) && rt.includes(mAbbr)) {
-                                s += 300;
-                                const parsedTime = (p.timeOfDeath || '').trim();
-                                if (parsedTime && rt.includes(' ')) {
-                                    // Morgue rows are "Sunday, 22 November 2026 22:19:53"
-                                    // (time is the LAST token), not "22/NOV/2026 22:19"
-                                    // (time is index 1) — pull the first HH:MM in the row.
-                                    const tm = rt.match(/(\d{1,2}):(\d{2})/);
-                                    const recTimePart = tm ? tm[0] : '';
-                                    const parsedMins = parseTimeToMinutes(parsedTime);
-                                    const recMins = parseTimeToMinutes(recTimePart);
-                                    if (parsedMins !== null && recMins !== null) {
-                                        const diff = Math.abs(parsedMins - recMins);
-                                        if (diff <= 15) s += 200;
-                                        else if (diff <= 60) s += 100;
-                                        else if (diff <= 180) s += 50;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    const prev = recScores.get(recKey);
-                    if (dateClash) s -= 100;
-                    if (!prev || s > prev.score) recScores.set(recKey, { rec, score: s });
-                    if (s > bestScore) { bestScore = s; bestMatch = rec; }
-                }
-            }
-            const ranked = [...recScores.values()].sort((a, b) => b.score - a.score);
+            // Scoring (shared with the #/load deep link) matches the REAL/OOC
+            // name, never the generic "Unknown" wrapper, and compares AM/PM
+            // times in 24h. Ordering is newest-record-first for score ties.
+            const { bestMatch, bestScore, ranked } = pickMorgueMatch(entry, records);
             if (bestMatch && bestScore >= 50) {
                 logMorgueMatchToSpam({ entry, ranked, bestMatch, bestScore, loaded: true });
                 setMorgueErrors(prev => { const n = new Set(prev); n.delete(entry.id); return n; });
