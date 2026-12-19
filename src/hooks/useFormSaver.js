@@ -449,6 +449,30 @@ export const useFormSaver = (gtaWorldUser, isGtaAuthenticated, rosterData = {}) 
                 return { success: false, error: 'Missing edit report key.' };
             }
             const isDebug = !!options.debugDeployReport;
+            if (isDebug) {
+                // RTDB rules only let a user write their OWN scheduledReports/
+                // reportEdits namespace. Cross-author debug edits therefore
+                // travel in the request payload under the signed-in user's
+                // reportEdits path; the bot applies them to targetAuthor/targetKey.
+                const queueAuthor = sanitizedAuthorId;
+                const queueKey = editAuthor !== queueAuthor ? `${editAuthor}__${editKey}` : editKey;
+                await set(ref(database, `reportEdits/${queueAuthor}/${queueKey}`), {
+                    status: 'requested',
+                    debug: true,
+                    targetAuthor: editAuthor,
+                    targetKey: editKey,
+                    originalKey: finalTitle,
+                    formId: selectedForm?.firebaseKey || editTarget.formId || '',
+                    data: sanitizeForFirebase(dataToSave),
+                    bbCode,
+                    ...(editTarget.deployUrl ? { deployUrl: editTarget.deployUrl } : {}),
+                    requestedAt: new Date().toISOString(),
+                    requestedBy: gtaWorldUser?.username || currentAuthor || 'unknown',
+                    debugBy: currentAuthor || '',
+                });
+                console.warn(`[useFormSaver] DEBUG deploy queued under ${queueAuthor}/${queueKey} -> target ${editAuthor}/${editKey}`);
+                return { success: true, editQueued: true, message: 'DEBUG edit requested' };
+            }
             await update(ref(database, `scheduledReports/${editAuthor}/${editKey}`), {
                 data: sanitizeForFirebase(dataToSave),
                 originalKey: finalTitle,
@@ -456,9 +480,7 @@ export const useFormSaver = (gtaWorldUser, isGtaAuthenticated, rosterData = {}) 
                     ? { formId: editTarget.formId || selectedForm.firebaseKey }
                     : {}),
                 updatedAt: Date.now(),
-                deployMessage: isDebug
-                    ? 'DEBUG edit queued — the bot will edit the existing BBCode in place.'
-                    : 'Edit queued — the bot will update the forum post in place.',
+                deployMessage: 'Edit queued — the bot will update the forum post in place.',
             });
             await set(ref(database, `scheduledReportsBBCode/${editAuthor}/${editKey}`), {
                 bbCode,
@@ -469,10 +491,9 @@ export const useFormSaver = (gtaWorldUser, isGtaAuthenticated, rosterData = {}) 
                 status: 'requested',
                 requestedAt: new Date().toISOString(),
                 requestedBy: gtaWorldUser?.username || currentAuthor || 'unknown',
-                ...(isDebug ? { debug: true, debugBy: currentAuthor || '' } : {}),
             });
-            console.warn(`[useFormSaver] ${isDebug ? 'DEBUG deploy' : 'Edit & Repost'} queued for ${editAuthor}/${editKey}`);
-            return { success: true, editQueued: true, message: isDebug ? 'DEBUG edit requested' : 'Edit requested' };
+            console.warn(`[useFormSaver] Edit & Repost queued for ${editAuthor}/${editKey}`);
+            return { success: true, editQueued: true, message: 'Edit requested' };
         }
 
         const reportDataToSave = {
