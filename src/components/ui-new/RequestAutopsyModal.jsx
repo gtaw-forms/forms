@@ -411,7 +411,7 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
 
                 {section('SECTION 1 — REQUESTER', requiredNote)}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 10 }}>
-                    <div><span style={labelStyle}>1.) Name {reqStar}{infoBubble('Your character\u2019s full name — used in the ME acknowledgement reply.')}</span><input style={inputStyle} value={requesterName} onChange={e => setRequesterName(e.target.value)} placeholder="e.g. Officer J. Baker" /></div>
+                    <div><span style={labelStyle}>1.) Name {reqStar}{infoBubble('Your character\u2019s full name — used in the ME acknowledgement reply.')}</span><input style={inputStyle} value={requesterName} onChange={e => setRequesterName(e.target.value)} placeholder="John Doe" /></div>
                     <div><span style={labelStyle}>2.) Rank {reqStar}{infoBubble('Your rank at the time of the request.')}</span><input style={inputStyle} value={requesterRank} onChange={e => setRequesterRank(e.target.value)} placeholder="e.g. Officer I" /></div>
                     <div><span style={labelStyle}>3.) Department / Assignment {reqStar}{infoBubble('Routes the request and detects the agency forum (LSPD, LSSD, SADCR, DAO).')}</span><input style={inputStyle} value={requesterDept} onChange={e => setRequesterDept(e.target.value)} placeholder="e.g. LSPD - Homicide" /></div>
                     <div><span style={labelStyle}>4.) Badge/Serial Number {reqStar}{infoBubble('Locked to your OAuth character ID — verified automatically, not editable.')}</span>

@@ -315,7 +315,7 @@ const MassRequestAutopsyModal = ({ show, onClose, records = [], showNotification
 
                 {section('REQUESTER', <span style={{ fontWeight: 400, color: 'var(--text-faint)', fontSize: 10.5 }}>(shared by every body)</span>)}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 6 }}>
-                    <div><span style={labelStyle}>Name {reqStar}</span><input style={inputStyle} value={requesterName} onChange={e => setRequesterName(e.target.value)} placeholder="e.g. Officer J. Baker" /></div>
+                    <div><span style={labelStyle}>Name {reqStar}</span><input style={inputStyle} value={requesterName} onChange={e => setRequesterName(e.target.value)} placeholder="John Doe" /></div>
                     <div><span style={labelStyle}>Rank {reqStar}</span><input style={inputStyle} value={requesterRank} onChange={e => setRequesterRank(e.target.value)} placeholder="e.g. Officer I" /></div>
                     <div><span style={labelStyle}>Department / Assignment {reqStar}{infoBubble('Detects the agency and routes the request.')}</span><input style={inputStyle} value={requesterDept} onChange={e => setRequesterDept(e.target.value)} placeholder="e.g. LSPD - Homicide" /></div>
                     <div><span style={labelStyle}>Badge/Serial Number {reqStar}{infoBubble('Locked to your OAuth character ID — verified automatically, not editable.')}</span>
