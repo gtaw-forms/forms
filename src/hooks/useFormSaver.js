@@ -433,21 +433,32 @@ export const useFormSaver = (gtaWorldUser, isGtaAuthenticated, rosterData = {}) 
             if (dataToSave.additionalRecipients.length === 0) delete dataToSave.additionalRecipients;
         }
 
-        // ── Edit & Repost: apply changes to an already-deployed report in place ──
-        // The ME fixed the form after a deploy; instead of enqueueing a fresh deploy,
-        // write the updated data + BBCode and queue a `reportEdits` request that the
-        // bot worker applies to the original forum post (no duplicate post).
-        if (options.editDeployedReport) {
-            const editAuthor = sanitizedAuthorId;
-            const editKey = options.editDeployedReport.key;
+        // ── Edit & Repost / DEBUG Fix Broken Deploys: apply changes to an
+        // already-deployed report in place ──
+        // The ME/supervisor fixed the form after a deploy; instead of
+        // enqueueing a fresh deploy, write the updated data + BBCode and queue a
+        // `reportEdits` request that the bot worker applies to the original
+        // forum post (no duplicate post). `author` targets the original
+        // employee's scheduledReports record when a supervisor edits someone
+        // else's report via the debug menu.
+        const editTarget = options.debugDeployReport || options.editDeployedReport;
+        if (editTarget) {
+            const editAuthor = comprehensiveSanitize(editTarget.author || sanitizedAuthorId);
+            const editKey = editTarget.key;
             if (!editKey) {
                 return { success: false, error: 'Missing edit report key.' };
             }
+            const isDebug = !!options.debugDeployReport;
             await update(ref(database, `scheduledReports/${editAuthor}/${editKey}`), {
                 data: sanitizeForFirebase(dataToSave),
                 originalKey: finalTitle,
+                ...(selectedForm?.firebaseKey || editTarget.formId
+                    ? { formId: editTarget.formId || selectedForm.firebaseKey }
+                    : {}),
                 updatedAt: Date.now(),
-                deployMessage: 'Edit queued — the bot will update the forum post in place.',
+                deployMessage: isDebug
+                    ? 'DEBUG edit queued — the bot will edit the existing BBCode in place.'
+                    : 'Edit queued — the bot will update the forum post in place.',
             });
             await set(ref(database, `scheduledReportsBBCode/${editAuthor}/${editKey}`), {
                 bbCode,
@@ -458,9 +469,10 @@ export const useFormSaver = (gtaWorldUser, isGtaAuthenticated, rosterData = {}) 
                 status: 'requested',
                 requestedAt: new Date().toISOString(),
                 requestedBy: gtaWorldUser?.username || currentAuthor || 'unknown',
+                ...(isDebug ? { debug: true, debugBy: currentAuthor || '' } : {}),
             });
-            console.warn(`[useFormSaver] Edit & Repost queued for ${editAuthor}/${editKey}`);
-            return { success: true, editQueued: true, message: 'Edit requested' };
+            console.warn(`[useFormSaver] ${isDebug ? 'DEBUG deploy' : 'Edit & Repost'} queued for ${editAuthor}/${editKey}`);
+            return { success: true, editQueued: true, message: isDebug ? 'DEBUG edit requested' : 'Edit requested' };
         }
 
         const reportDataToSave = {

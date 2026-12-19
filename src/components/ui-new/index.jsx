@@ -17,6 +17,7 @@ import { useReportLoader } from '../../hooks/useReportLoader';
 import { useReportActions } from '../../hooks/useReportActions';
 import SavedReportsModal from '../Modals/SavedReportsModal';
 import FixDeployedReportModal from '../Modals/FixDeployedReportModal';
+import DebugFixDeployedModal from '../Modals/DebugFixDeployedModal';
 import AssignedAutopsiesModal from '../Modals/AssignedAutopsiesModal';
 import AutopsyDutyWarningModal from './AutopsyDutyWarningModal';
 import AuditStatusChip from './AuditStatusChip';
@@ -1262,6 +1263,66 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
     );
   }, [loadReportForUser, setFormValues, selectedForm, setSelectedForm, formsData]);
 
+  // ── DEBUG - Fix Broken Deploys ──
+  // Loads ANY employee's report (including autopsy) into its form and exposes
+  // DEPLOY DEBUG REPORT, which queues an in-place edit of the existing forum
+  // BBCode instead of posting a duplicate report.
+  const [showDebugFixDeployed, setShowDebugFixDeployed] = useState(false);
+  const [debugDeployedReport, setDebugDeployedReport] = useState(null); // { key, label, author, formId, deployUrl }
+  const [debugDeploying, setDebugDeploying] = useState(false);
+
+  const handleDebugLoadReport = useCallback(async (report, author) => {
+    const res = await handleLoadReport(report, author);
+    if (res && res.success === false) return false;
+    setEditingDeployedReport(null);
+    setDebugDeployedReport({
+      key: report.key,
+      label: report.originalKey || report.key,
+      author,
+      formId: report.formId || report.data?.formId || '',
+      deployUrl: report.deployUrl || '',
+      reportKey: report.key,
+    });
+    return true;
+  }, [handleLoadReport]);
+
+  const handleDebugDeploy = async () => {
+    if (!debugDeployedReport) return;
+    if (!selectedForm) {
+      showNotification('No form selected.', 'error');
+      return;
+    }
+    const genResult = generateBBCode();
+    if (!genResult?.bbcode) {
+      showNotification('Failed to generate BBCode. Check form fields.', 'error');
+      return;
+    }
+    const bbcode = Array.isArray(genResult.bbcode) ? genResult.bbcode.join('\n\n[PART_BREAK]\n\n') : genResult.bbcode;
+    const title = genResult.finalTitle;
+    if (!window.confirm(`Edit the existing forum BBCode in place?\n\n${debugDeployedReport.author} — ${debugDeployedReport.label || debugDeployedReport.key}`)) return;
+    setDebugDeploying(true);
+    try {
+      const result = await saveReport(selectedForm, formValues, title, bbcode, {
+        debugDeployReport: {
+          key: debugDeployedReport.key,
+          label: debugDeployedReport.label,
+          author: debugDeployedReport.author,
+          formId: debugDeployedReport.formId,
+        },
+      });
+      if (result.success) {
+        showNotification('DEBUG report queued — the bot will edit the existing forum BBCode in place.', 'check-circle', 10000);
+        setDebugDeployedReport(null);
+      } else {
+        showNotification('DEBUG deploy failed: ' + (result.error || 'unknown error'), 'error');
+      }
+    } catch (err) {
+      showNotification('DEBUG deploy failed: ' + (err?.message || err), 'error');
+    } finally {
+      setDebugDeploying(false);
+    }
+  };
+
   // ── Report Attachment (attach reports to coroner email, etc.) ──
   const {
     toggleSavedReports,
@@ -1796,6 +1857,21 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                         </div>
                       )}
                       {/* Switch / Sign Out row */}
+                {debugDeployedReport && (
+                  <div style={{
+                    marginBottom: 8, padding: '7px 9px', borderRadius: 6, fontSize: 11.5,
+                    background: 'var(--amber-dim)', border: '1px solid var(--amber)', color: 'var(--amber)',
+                    display: 'flex', gap: 6, alignItems: 'center',
+                  }}>
+                    <i className="fas fa-bug" />
+                    <span>
+                      DEBUG report loaded: {debugDeployedReport.author} — {debugDeployedReport.label}
+                    </span>
+                    <button onClick={() => setDebugDeployedReport(null)} style={{ marginLeft: 'auto', background: 'transparent', border: 'none', color: 'var(--amber)', cursor: 'pointer', fontSize: 12 }} title="Cancel debug report">
+                      ✕
+                    </button>
+                  </div>
+                )}
                 {editingDeployedReport && (
                   <div style={{
                     marginBottom: 8, padding: '7px 9px', borderRadius: 6, fontSize: 11.5,
@@ -1977,6 +2053,12 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                     onClick={() => setShowFixDeployedReport(true)}>
                     <div className="misc-icon"><i className="fas fa-pen" /></div>
                     <div><div className="misc-title">Fix Deployed Report</div><div className="misc-sub">Edit a posted report in place</div></div>
+                    <div className="arrow">›</div>
+                  </div>
+                  <div className="misc-item debug-fix-deployed"
+                    onClick={() => setShowDebugFixDeployed(true)}>
+                    <div className="misc-icon" style={{ background: 'var(--amber-dim)', color: 'var(--amber)' }}><i className="fas fa-bug" /></div>
+                    <div><div className="misc-title">DEBUG - Fix Broken Deploys</div><div className="misc-sub">Load any report and edit BBCode in place</div></div>
                     <div className="arrow">›</div>
                   </div>
                   <div className="misc-item business-card"
@@ -2209,6 +2291,38 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
       </div>
 
       {/* ─── Modals ─── */}
+      {debugDeployedReport && (
+        <div style={{ position: 'fixed', right: 0, top: '50%', transform: 'translateY(-50%)', zIndex: 1300, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+          <button
+            type="button"
+            onClick={handleDebugDeploy}
+            disabled={debugDeploying}
+            title={`Edit existing forum BBCode in place for ${debugDeployedReport.author} — ${debugDeployedReport.label}`}
+            style={{
+              padding: '10px 14px 10px 12px', border: '1px solid var(--amber)', borderRight: 'none',
+              borderTopLeftRadius: 8, borderBottomLeftRadius: 8, background: 'var(--bg-elevated)',
+              color: 'var(--amber)', fontFamily: 'var(--mono)', fontSize: 11, fontWeight: 700,
+              letterSpacing: 0.4, cursor: debugDeploying ? 'wait' : 'pointer',
+              boxShadow: '0 8px 24px rgba(0,0,0,0.45)', whiteSpace: 'nowrap',
+              opacity: debugDeploying ? 0.7 : 1,
+            }}
+          >
+            <i className={`fas ${debugDeploying ? 'fa-spinner fa-spin' : 'fa-bug'} me-1`} /> {debugDeploying ? 'DEPLOYING…' : 'DEPLOY DEBUG REPORT'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setDebugDeployedReport(null)}
+            title="Cancel debug report edit"
+            style={{
+              padding: '3px 8px', border: '1px solid var(--border)', borderRight: 'none',
+              borderTopLeftRadius: 6, borderBottomLeftRadius: 6, background: 'var(--bg-elevated)',
+              color: 'var(--text-muted)', fontSize: 10, cursor: 'pointer',
+            }}
+          >
+            ✕ Cancel
+          </button>
+        </div>
+      )}
       {/* ─── Floating action row: progress + clear + book FAB (autopsy only) ─── */}
       {selectedForm && (
       fabCollapsed ? (
@@ -2351,7 +2465,17 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
         currentUserId={characterName}
         onLoadReports={loadUserSavedReports}
         loadReport={handleLoadReport}
-        onEditReport={(meta) => setEditingDeployedReport(meta)}
+        onEditReport={(meta) => { setDebugDeployedReport(null); setEditingDeployedReport(meta); }}
+      />
+      <DebugFixDeployedModal
+        show={showDebugFixDeployed}
+        onHide={() => setShowDebugFixDeployed(false)}
+        employeeOptions={savedReportEmployeeOptions}
+        currentPhmcEmployee={characterName}
+        currentCoronerEmployee={formValues.coronerEmployee}
+        loadReports={loadUserSavedReports}
+        onLoadReport={handleDebugLoadReport}
+        showNotification={showNotification}
       />
       {/* ─── Sign In Dialog (login-v2 cutover: one button, no role toggle) ─── */}
       {showLoginDialog && (
