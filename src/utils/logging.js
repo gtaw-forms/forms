@@ -1,5 +1,5 @@
 import * as Sentry from "@sentry/react";
-import { triggerWebhookProxy } from '../services/firebaseFunctions';
+import { triggerWebhookProxy, triggerLogClientError } from '../services/firebaseFunctions';
 
 // ---------------------------------------------------------------------------
 // IndexedDB Cascade Error Filtering
@@ -527,6 +527,28 @@ export const sendDiscordErrorWebhook = (errorDetails, sentryBlocked = false) => 
     // silently; the hourly telemetry Errors field aggregates flaps.
     discordErrorWebhookQueue.push({ embeds: [embed] });
     processDiscordErrorQueue();
+
+    // VPS error archive (2026-12-15): the same event for later review —
+    // Discord is alert-only and not searchable. Inherits this function's
+    // rate-limit + dedup, so archive volume stays bounded. Fire-and-forget:
+    // the archive must never break error reporting itself.
+    try {
+        triggerLogClientError({
+            message: errorMessage,
+            stack: String(errorDetails.stack || '').slice(0, 2000),
+            userIdentity: userIdentity ? {
+                username: userIdentity.username || null,
+                characterName: userIdentity.characterName || null,
+                characterId: userIdentity.characterId || null,
+                faction: userIdentity.faction || null,
+            } : null,
+            context: String(errorDetails.context || errorDetails.source || ''),
+            url: typeof window !== 'undefined' ? window.location.href : '',
+            formType: getCurrentFormType(),
+            build: (typeof window !== 'undefined' && window.__PHMC_BUILD__ && window.__PHMC_BUILD__.index) || null,
+            userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+        }).catch(() => {});
+    } catch { /* archive must never break error reporting */ }
 };
 
 export const reportLogicalError = (title, message, context = {}) => {

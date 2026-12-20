@@ -41,7 +41,7 @@ const FixDeployedReportModal = ({
 
     return (
         <div className="modal-overlay open" onClick={onHide} style={{ display: 'flex', zIndex: 1060 }}>
-            <div className="modal-box" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 860 }}>
+            <div className="modal-box fix-deployed-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 860 }}>
                 <div className="modal-head">
                     <h3><i className="fas fa-pen" style={{ color: '#33D6C0' }} /> Fix Deployed Report</h3>
                     <button className="modal-close" onClick={onHide} aria-label="Close">✕</button>

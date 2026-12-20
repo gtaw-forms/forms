@@ -23,7 +23,7 @@ const fmt24 = (d, utc) => {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 };
 
-const TimeDisplay = ({ compact }) => {
+const TimeDisplay = ({ compact, short = false, className = '' }) => {
   const [is12h, setIs12h] = useState(getPref);
   const [now, setNow] = useState(new Date());
 
@@ -39,9 +39,28 @@ const TimeDisplay = ({ compact }) => {
   const serverTime = is12h ? fmt12(now, true) : fmt24(now, true);
   const localTime = is12h ? fmt12(now, false) : fmt24(now, false);
 
+  if (short) {
+    const p = n => n.toString().padStart(2, '0');
+    const h24 = now.getUTCHours();
+    const utcShort = is12h
+      ? `${h24 % 12 || 12}:${p(now.getUTCMinutes())} ${h24 >= 12 ? 'PM' : 'AM'}`
+      : `${p(h24)}:${p(now.getUTCMinutes())}`;
+    return (
+      <button
+        type="button"
+        className={`time-short-btn ${className}`.trim()}
+        onClick={toggle}
+        title="UTC time — tap to toggle 12h/24h"
+        aria-label={`UTC time ${utcShort}. Tap to toggle 12 or 24 hour format.`}
+      >
+        UTC {utcShort}
+      </button>
+    );
+  }
+
   if (compact) {
     return (
-      <div style={{ fontSize: 10.5, color: 'var(--text-faint)', fontFamily: 'var(--mono)', margin: 0, lineHeight: 1.4, cursor: 'pointer', whiteSpace: 'nowrap' }} onClick={toggle} title="Click to toggle 12h/24h">
+      <div className={className} style={{ fontSize: 10.5, color: 'var(--text-faint)', fontFamily: 'var(--mono)', margin: 0, lineHeight: 1.4, cursor: 'pointer', whiteSpace: 'nowrap' }} onClick={toggle} title="Click to toggle 12h/24h">
         Server: {serverTime} | Local: {localTime}
       </div>
     );

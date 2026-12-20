@@ -45,34 +45,44 @@ const IndexEntry = () => {
 const HOLIDAY_BANNER_END = new Date('2027-01-07T00:00:00').getTime();
 function HolidayBanner() {
     const [dismissed, setDismissed] = useState(() => {
-        try { return sessionStorage.getItem('holiday-banner-dismissed') === '1'; } catch { return false; }
+        try {
+            return sessionStorage.getItem('holiday-banner-dismissed') === '1'
+                || localStorage.getItem('holiday-banner-dismissed') === '1';
+        } catch { return false; }
     });
+    const [expanded, setExpanded] = useState(false);
     if (dismissed || Date.now() > HOLIDAY_BANNER_END) return null;
     const dismiss = () => {
-        try { sessionStorage.setItem('holiday-banner-dismissed', '1'); } catch { /* ignore */ }
+        try {
+            sessionStorage.setItem('holiday-banner-dismissed', '1');
+            localStorage.setItem('holiday-banner-dismissed', '1');
+        } catch { /* ignore */ }
         setDismissed(true);
     };
     const flake = (style) => (
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" style={{ opacity: 0.85, flexShrink: 0, ...style }} aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" className="holiday-flake" style={{ opacity: 0.85, flexShrink: 0, ...style }} aria-hidden="true">
             <path d="M12 2v20M4 6l16 12M20 6L4 18M12 2l-2 3m2-3 2 3M12 22l-2-3m2 3 2-3M4 6l4 1M4 6l1 4M20 18l-4-1m4 1-1-4M20 6l-4 1m4-1-1 4M4 18l4-1m-4 1 1-4" />
         </svg>
     );
     return (
-        <div role="note" aria-label="Holiday season notice" style={{
+        <div role="note" aria-label="Holiday season notice" className={`holiday-banner${expanded ? ' expanded' : ''}`} style={{
             background: 'linear-gradient(90deg, #0b3d2e 0%, #14532d 45%, #7f1d1d 100%)',
             color: '#fdf6e3', padding: '10px 16px',
             display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12,
             fontFamily: 'Arial, sans-serif', fontSize: '13.5px', fontWeight: 600,
             borderBottom: '2px solid #d4af37', textAlign: 'center', lineHeight: 1.45,
+            flexShrink: 0,
         }}>
             {flake()}
-            <span>Holiday season mode: PHMC Coroners, like many other legal factions, are running a reduced holiday roster. Autopsies and paperwork will be processed on an as-available basis, and we cannot guarantee our usual service times.</span>
-            {flake()}
-            <button onClick={dismiss} aria-label="Dismiss holiday notice" title="Dismiss"
-                style={{ background: 'transparent', color: '#fdf6e3', border: '1px solid rgba(253,246,227,0.5)',
-                    borderRadius: 6, padding: '2px 10px', cursor: 'pointer', fontSize: '13px', flexShrink: 0 }}>
+            <span className="holiday-banner-text">Holiday season mode: PHMC Coroners, like many other legal factions, are running a reduced holiday roster. Autopsies and paperwork will be processed on an as-available basis, and we cannot guarantee our usual service times.</span>
+            <button type="button" className="holiday-banner-btn holiday-details-btn" aria-expanded={expanded}
+                onClick={() => setExpanded(e => !e)}>
+                {expanded ? 'Less' : 'Details'}
+            </button>
+            <button type="button" className="holiday-banner-btn holiday-dismiss-btn" onClick={dismiss} aria-label="Dismiss holiday notice" title="Dismiss">
                 Dismiss
             </button>
+            {flake()}
         </div>
     );
 }
@@ -335,41 +345,43 @@ function App() {
             }}
         >
             <FormProvider formData={formData} setFormData={setFormData} setLastWebhookIdentifier={setLastWebhookIdentifier} showNotification={showNotification}>
-                <HolidayBanner />
-                <SessionExpiredBanner />
-                <UpdateBanner />
-                <SplashGate>
-                    <Router>
-                        <Suspense fallback={<AppLoadingScreen gate="lazy-route-suspense" />}>
-                            <Routes>
-                                <Route path="/" element={<IndexEntry />} />
-                                <Route path="/login" element={<Navigate to="/login-v2" replace />} />
-                                <Route path="/login-v2" element={<LoginV2 />} />
-                                <Route path="/pick-character" element={<CharacterPicker />} />
-                                <Route path="/auth/gta/callback" element={<GtaCallback />} />
-                                <Route path="/admin" element={<ProtectedRoute><Admin formData={formData} setFormData={setFormData} showNotification={showNotification} /></ProtectedRoute>} />
-                                <Route path="/ui-prototype" element={<NewUIPrototype />} />
-                                <Route path="/prototype-basic" element={<NewUIPrototype basicMode />} />
-                                <Route path="/migration-ui" element={<MigrationUI />} />
-                                {/* Deep links used by the Discord link-preview buttons.
-                                    `key` forces a fresh prototype instance when
-                                    moving between views (React would otherwise
-                                    reuse the component and keep its old activeView). */}
-                                <Route path="/morgue" element={<NewUIPrototype key="morgue" initialView="morgue" />} />
-                                <Route path="/leo" element={<NewUIPrototype key="leo" initialView="leo" />} />
-                                {/* Autopsy deep link from the bot (?#/load/<requestTopicId>/<caseIdx?>) */}
-                                <Route path="/load/:requestId/:caseIdx?" element={<LoadCaseRoute />} />
-                                {/* Portal deep link for LEO notices (#/report/<author>/<key>) */}
-                                <Route path="/report/:author/:key" element={<ReportShare />} />
-                                {/* Short share code (#/r/<code>, index in RTDB shortLinks) */}
-                                <Route path="/r/:code" element={<ReportShare />} />
-                                {/* Legacy form-handler DECOMMISSIONED — any attempt redirects to the new UI */}
-                                <Route path="/form-handler" element={<Navigate to="/ui-prototype" replace />} />
-                                <Route path="*" element={<Navigate to="/" replace />} />
-                            </Routes>
-                        </Suspense>
-                    </Router>
-                </SplashGate>
+                <div className="app-root">
+                    <HolidayBanner />
+                    <SessionExpiredBanner />
+                    <UpdateBanner />
+                    <SplashGate>
+                        <Router>
+                            <Suspense fallback={<AppLoadingScreen gate="lazy-route-suspense" />}>
+                                <Routes>
+                                    <Route path="/" element={<IndexEntry />} />
+                                    <Route path="/login" element={<Navigate to="/login-v2" replace />} />
+                                    <Route path="/login-v2" element={<LoginV2 />} />
+                                    <Route path="/pick-character" element={<CharacterPicker />} />
+                                    <Route path="/auth/gta/callback" element={<GtaCallback />} />
+                                    <Route path="/admin" element={<ProtectedRoute><Admin formData={formData} setFormData={setFormData} showNotification={showNotification} /></ProtectedRoute>} />
+                                    <Route path="/ui-prototype" element={<NewUIPrototype />} />
+                                    <Route path="/prototype-basic" element={<NewUIPrototype basicMode />} />
+                                    <Route path="/migration-ui" element={<MigrationUI />} />
+                                    {/* Deep links used by the Discord link-preview buttons.
+                                        `key` forces a fresh prototype instance when
+                                        moving between views (React would otherwise
+                                        reuse the component and keep its old activeView). */}
+                                    <Route path="/morgue" element={<NewUIPrototype key="morgue" initialView="morgue" />} />
+                                    <Route path="/leo" element={<NewUIPrototype key="leo" initialView="leo" />} />
+                                    {/* Autopsy deep link from the bot (?#/load/<requestTopicId>/<caseIdx?>) */}
+                                    <Route path="/load/:requestId/:caseIdx?" element={<LoadCaseRoute />} />
+                                    {/* Portal deep link for LEO notices (#/report/<author>/<key>) */}
+                                    <Route path="/report/:author/:key" element={<ReportShare />} />
+                                    {/* Short share code (#/r/<code>, index in RTDB shortLinks) */}
+                                    <Route path="/r/:code" element={<ReportShare />} />
+                                    {/* Legacy form-handler DECOMMISSIONED — any attempt redirects to the new UI */}
+                                    <Route path="/form-handler" element={<Navigate to="/ui-prototype" replace />} />
+                                    <Route path="*" element={<Navigate to="/" replace />} />
+                                </Routes>
+                            </Suspense>
+                        </Router>
+                    </SplashGate>
+                </div>
             </FormProvider>
         </Sentry.ErrorBoundary>
     );

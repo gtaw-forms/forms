@@ -201,3 +201,60 @@ export const sendWebhookProxy = onCall({
   }
 });
 
+/**
+ * logClientError — archive a client global-error-handler event to the VPS
+ * JSONL error log (reviewable history to complement the Discord alert).
+ * Auth-gated + per-UID rate-limited like the proxy; never throws anything
+ * the client must act on (observability is fire-and-forget client-side).
+ */
+export const logClientError = onCall({
+  region: "europe-west2",
+  memory: "256MiB",
+  cors: [
+    'https://gtaw-forms.github.io',
+    'https://phmc-tools.gta.world',
+    'http://localhost:3000'
+  ],
+}, async (request) => {
+  if (!request.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Authentication required.");
+  }
+  if (!checkWebhookRateLimit(request.auth.uid)) {
+    throw new functions.https.HttpsError("resource-exhausted", "Error-log rate limit exceeded. Try again in a minute.");
+  }
+  if (!MORGUE_API_KEY) {
+    throw new functions.https.HttpsError("internal", "Server configuration error.");
+  }
+  const b = request.data || {};
+  if (!b || typeof b.message !== 'string' || !b.message.trim()) {
+    throw new functions.https.HttpsError("invalid-argument", "message is required.");
+  }
+  try {
+    const res = await fetch(`${MORGUE_API_URL}/api/error-log`, {
+      method: "POST",
+      headers: { "x-api-key": MORGUE_API_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: b.message,
+        stack: b.stack,
+        userIdentity: b.userIdentity,
+        context: b.context,
+        url: b.url,
+        formType: b.formType,
+        build: b.build,
+        userAgent: b.userAgent,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      console.error(`[logClientError] Archive transport returned ${res.status}: ${text.slice(0, 200)}`);
+      throw new functions.https.HttpsError("internal", "Error archive transport failed.", { status: res.status });
+    }
+    return { success: true };
+  } catch (error) {
+    if (error instanceof functions.https.HttpsError) throw error;
+    console.error('[logClientError] Archive transport unreachable:', error?.message || error);
+    throw new functions.https.HttpsError("unavailable", "Error archive transport unreachable.");
+  }
+});
+

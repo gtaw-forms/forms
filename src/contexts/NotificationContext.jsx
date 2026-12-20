@@ -129,7 +129,7 @@ export const NotificationProvider = ({ children }) => {
     return (
         <NotificationContext.Provider value={{ showNotification, removeNotification }}>
             {children}
-            <div style={{
+            <div className="notification-container" style={{
                 position: 'fixed',
                 bottom: 24,
                 left: '50%',

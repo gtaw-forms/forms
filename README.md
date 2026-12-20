@@ -34,7 +34,7 @@ src/                 # Web app (React + Vite + Firebase)
 │   ├── Admin/           # Admin panel: morgue manager, forms manager, webhooks, factions, LSCC, CCTV, dev console
 │   ├── Auth/            # GTA World OAuth + email sign-in
 │   ├── Modals/          # Map, bug report, autopsy, saved reports, deploy consent
-│   └── UI/              # Sidebar nav, notifications, business card
+│   └── UI/              # Sidebar nav, notifications, shared UI
 ├── contexts/         # Auth, data, notification providers
 ├── hooks/            # Form saving, BBCode generation, report loading, consent
 ├── services/         # Firebase function proxies, auth helpers

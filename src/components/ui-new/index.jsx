@@ -35,8 +35,6 @@ import { loadMark, loadSummary, bootLog } from '../../utils/loadTiming';
 import { isDevAuthBypassEnabled } from '../../utils/devMode';
 import TimeDisplay from './TimeDisplay';
 import ServiceStatusTicker from './ServiceStatusTicker';
-import BusinessCardModal from '../UI/BusinessCard';
-import { useImageUpload } from '../../hooks/useImageUpload';
 import { ref, onValue, get, query, orderByChild, equalTo } from 'firebase/database';
 import { database } from '../../firebase';
 import './styles.css';
@@ -58,6 +56,30 @@ const CREDENTIAL_KEYS = [
   'phmcEmployee', 'phmcRank', 'phmcBadge', 'phmcDiscord', 'phmcPHNumber',
   'phmcFirstName', 'phmcLastName',
 ];
+// Compact shell breakpoint: below 1200px the right panel leaves the layout
+// and opens as a sheet; below 900px the left nav becomes a drawer and the
+// form gets the phone app bar + bottom action dock. Desktop (>=1200px) is
+// intentionally untouched by these helpers.
+const COMPACT_LAYOUT_QUERY = '(max-width: 1199px)';
+const useCompactLayout = () => {
+  const [matches, setMatches] = useState(() => {
+    try { return typeof window !== 'undefined' && window.matchMedia(COMPACT_LAYOUT_QUERY).matches; } catch { return false; }
+  });
+  useEffect(() => {
+    let mql;
+    try { mql = window.matchMedia(COMPACT_LAYOUT_QUERY); } catch { return undefined; }
+    const onChange = () => setMatches(mql.matches);
+    onChange();
+    if (mql.addEventListener) mql.addEventListener('change', onChange);
+    else if (mql.addListener) mql.addListener(onChange);
+    return () => {
+      if (mql.removeEventListener) mql.removeEventListener('change', onChange);
+      else if (mql.removeListener) mql.removeListener(onChange);
+    };
+  }, []);
+  return matches;
+};
+
 /**
  * New UI Prototype — grid-based form layout with
  * branded sidebar, top bar, and tabbed right panel.
@@ -69,14 +91,6 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
   const [showLoginDialog, setShowLoginDialog] = useState(false);
   // One-time LSPD-portal staff guide (auto-opens on Coroner Email select).
   const [guideOpen, setGuideOpen] = useState(false);
-  // Floating action row: collapsible to a chevron pill (choice persists).
-  const [fabCollapsed, setFabCollapsedState] = useState(() => {
-    try { return localStorage.getItem('phmc-fab-collapsed') === '1'; } catch { return false; }
-  });
-  const setFabCollapsed = useCallback((collapsed) => {
-    setFabCollapsedState(collapsed);
-    try { localStorage.setItem('phmc-fab-collapsed', collapsed ? '1' : '0'); } catch { /* ignore */ }
-  }, []);
   const closeGuide = useCallback(() => {
     setGuideOpen(false);
     markLspdGuideSeen();
@@ -107,6 +121,87 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
   useEffect(() => {
     try { localStorage.setItem('phmc_panel_collapsed', panelCollapsed ? '1' : '0'); } catch { /* ignore */ }
   }, [panelCollapsed]);
+
+  // ── Mobile/compact overlays (<=1199px) ──
+  // These are independent of the persisted desktop sidebar/panel preferences.
+  const isCompactLayout = useCompactLayout();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
+  const [mobilePanelView, setMobilePanelView] = useState(null); // 'profile' | 'misc' | 'preview' | null
+  // Desktop (>=1200px): profile/account moves into a top-bar popover and the
+  // rail becomes a quiet Tools + Output column. The compact sheet keeps the
+  // Profile/Misc tabs it already had.
+  const [profilePopoverOpen, setProfilePopoverOpen] = useState(false);
+  const [desktopPreviewOpen, setDesktopPreviewOpen] = useState(false);
+  const profileWrapRef = useRef(null);
+  // On compact layouts the panel is always rendered expanded inside its sheet.
+  const panelCollapsedNow = panelCollapsed && !basicMode && !isCompactLayout;
+
+  const closeMobileOverlays = useCallback(() => {
+    setMobileNavOpen(false);
+    setMobilePanelOpen(false);
+    setMobilePanelView(null);
+  }, []);
+  const openMobileNav = useCallback(() => {
+    setMobilePanelOpen(false);
+    setMobilePanelView(null);
+    setMobileNavOpen(true);
+  }, []);
+  const openMobilePanel = useCallback((view) => {
+    setPanelCollapsed(false);
+    if (view === 'profile' || view === 'misc') setActiveMiscTab(view);
+    setMobilePanelView(view);
+    setMobileNavOpen(false);
+    setMobilePanelOpen(true);
+  }, []);
+  const selectPanelTab = useCallback((tab) => {
+    setActiveMiscTab(tab);
+    if (isCompactLayout) setMobilePanelView(tab);
+  }, [isCompactLayout]);
+  const closeMobilePanel = useCallback(() => {
+    setMobilePanelOpen(false);
+    setMobilePanelView(null);
+  }, []);
+
+  // Close compact overlays on Escape and whenever the viewport returns to desktop.
+  useEffect(() => {
+    if (!mobileNavOpen && !mobilePanelOpen) return undefined;
+    const onKeyDown = (e) => { if (e.key === 'Escape') closeMobileOverlays(); };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileNavOpen, mobilePanelOpen, closeMobileOverlays]);
+  useEffect(() => {
+    if (!isCompactLayout) {
+      setMobileNavOpen(false);
+      setMobilePanelOpen(false);
+      setMobilePanelView(null);
+    } else {
+      setProfilePopoverOpen(false);
+      setDesktopPreviewOpen(false);
+    }
+  }, [isCompactLayout]);
+
+  // Desktop profile popover + preview dialog: close on outside click / Escape.
+  useEffect(() => {
+    if (!profilePopoverOpen && !desktopPreviewOpen) return undefined;
+    const onDown = (e) => {
+      if (profilePopoverOpen && profileWrapRef.current && !profileWrapRef.current.contains(e.target)) {
+        setProfilePopoverOpen(false);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setProfilePopoverOpen(false);
+        setDesktopPreviewOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [profilePopoverOpen, desktopPreviewOpen]);
 
   const { formsData, morgueRecords, isLoadingData, morgueLoading, morgueScope, loadMorgueRecords, ensureFullMorgueRecords, factionsData, agencyDataStore, selectOptions: dataContextSelectOptions, factionListData } = useData();
   const { user: realUser, isAuthenticated: realIsAuthenticated, characterName, swappableCharacters, factionData, isPhmcMember: realIsPhmcMember, accessLevel: realAccessLevel, logout, swapCharacter, canSwapCharacters, isLoading: authLoading, credentialsLoading, identityRefreshStatus } = useGtaWorldAuth();
@@ -258,7 +353,6 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
   });
   const { showNotification, removeNotification } = useNotification();
   const { openImagePreview } = useModal();
-  const { handleImageUpload, isUploading: isSigUploading } = useImageUpload(showNotification, () => {});
 
   // ── Sign in handler (login-v2 cutover) ──
   // Single entry point: stash where to land after the pick (deep links
@@ -1096,7 +1190,6 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
 
   const [showCaseInfo, setShowCaseInfo] = useState(false);
   const [showConsentPrefs, setShowConsentPrefs] = useState(false);
-  const [showBusinessCard, setShowBusinessCard] = useState(false);
   const [showMapModal, setShowMapModal] = useState(false);
   const [mapTargetField, setMapTargetField] = useState(null);
   const [isUploadingMapImage, setIsUploadingMapImage] = useState({});
@@ -1308,6 +1401,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
           label: debugDeployedReport.label,
           author: debugDeployedReport.author,
           formId: debugDeployedReport.formId,
+          deployUrl: debugDeployedReport.deployUrl || '',
         },
       });
       if (result.success) {
@@ -1427,6 +1521,21 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
     else fields.push(extraField);
     return { ...selectedForm, fields };
   }, [selectedForm]);
+
+  // Template placeholders still empty — shared by the rail warning and the
+  // desktop Preview & BBCode dialog.
+  const missingTemplateFields = useMemo(() => {
+    const tpl = String(activeForm?.template || '');
+    const missing = (activeForm?.fields || [])
+      .filter(f => tpl.includes(`{{${f.name}}}`))
+      .filter(f => {
+        const v = formValues[f.name];
+        return v === undefined || v === null || (typeof v === 'string' && !v.trim()) || (Array.isArray(v) && !v.length);
+      })
+      .map(f => f.label || f.name);
+    if (tpl.includes('{{phmcSignature}}') && !String(formValues.phmcSignature || '').trim()) missing.push('Employee Signature');
+    return missing;
+  }, [activeForm, formValues]);
   const displayName = characterName || user?.username || 'Guest';
   // Rebuilt profile header (login-v2 cutover): affiliation-aware. Membership
   // pill + rank subline derive from PHMC faction data first, then the picked
@@ -1440,353 +1549,9 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
   const profileInitials = String(characterName || user?.username || '?').trim().split(/\s+/)
     .map((w) => w[0]).filter(Boolean).slice(0, 2).join('').toUpperCase() || '?';
 
-  return (
-    <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
-
-      {/* ═══ LEFT SIDEBAR ═══ */}
-      <div className="sidebar">
-        <div className="sidebar-head">
-          <div className="brand-row">
-          <div className="brand">
-            <div className="brand-mark">
-<img src={phmcLogo} alt="PHMC" style={{ width: 22, height: 22, objectFit: 'contain' }} />            </div>
-            <div className="brand-text">
-              <div className="t1">PHMC Tools</div>
-              <div className="t2">{isAuthenticated ? characterName || 'Authenticated' : 'Not signed in'}</div>
-            </div>
-          </div>
-          <button
-            className="icon-btn sidebar-collapse-btn"
-            onClick={toggleSidebar}
-            title="Collapse sidebar"
-            aria-label="Collapse sidebar"
-          >
-            <i className="fas fa-chevron-left" />
-          </button>
-          </div>
-          <div className="search-box">
-            <input ref={searchRef} type="text" placeholder="Search forms…" value={searchTerm}
-              onChange={e => setSearchTerm(e.target.value)} />
-          </div>
-        </div>
-        <div className="form-tree">
-          {!basicMode && (
-            <>
-              <div className={`cat${!collapsedCats.has('LEO Access') ? ' open' : ''}`}>
-                <div className="cat-head" onClick={() => toggleCat('LEO Access')}><span>LEO Access</span><span className="chev">▶</span></div>
-                <div className="cat-items">
-                  <div onClick={() => { setActiveView('morgue'); setSelectedForm(null); setFormValues({}); }}
-                    className={`form-item${activeView === 'morgue' ? ' active' : ''}`}>
-                    <span className="dot" />Morgue Records
-                  </div>
-                  <div onClick={() => { setActiveView('leo'); setSelectedForm(null); setFormValues({}); }}
-                    className={`form-item${activeView === 'leo' ? ' active' : ''}`}>
-                    <span className="dot" />LEO Reports
-                  </div>
-                </div>
-              </div>
-
-              {isPhmcMember && (
-              <div className={`cat${!collapsedCats.has('Administration') ? ' open' : ''}`}>
-                <div className="cat-head" onClick={() => toggleCat('Administration')}><span>Administration</span><span className="chev">▶</span></div>
-                <div className="cat-items">
-                  <div onClick={() => navigateTo('/admin')} className="form-item">
-                    Admin Panel
-                  </div>
-                </div>
-              </div>
-              )}
-            </>
-          )}
-          {Object.entries(groupedForms).map(([cat, forms]) => (
-            <div key={cat} className={`cat${!collapsedCats.has(cat) ? ' open' : ''}`}>
-              <div className="cat-head" onClick={() => toggleCat(cat)}><span>{cat}</span><span className="chev">▶</span></div>
-              <div className="cat-items">
-                {forms.map(form => (
-                  <div key={form.firebaseKey}
-                    onClick={() => { setSelectedForm(form); setFormValues(prev => {
-                      // Preserve live OAuth credentials across form switches so
-                      // the restore effect can merge them back (Fix E).
-                      const keep = {};
-                      CREDENTIAL_KEYS.forEach(k => { if (prev[k]) keep[k] = prev[k]; });
-                      return keep;
-                    }); clearBBCode(); setActiveView('forms'); }}
-                    className={`form-item${selectedForm?.firebaseKey === form.firebaseKey ? ' active' : ''}`}>
-                    <span className="dot" />{form.name}
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* ═══ MAIN WRAPPER ═══ */}
-      <div className="main-wrap">
-
-        {/* ═══ TOP BAR ═══ */}
-        <div className="topbar">
-          <button
-            className="icon-btn sidebar-toggle"
-            onClick={toggleSidebar}
-            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-expanded={!sidebarCollapsed}
-          >
-            <i className={`fas ${sidebarCollapsed ? 'fa-chevron-right' : 'fa-chevron-left'}`} />
-          </button>
-          <div className="topbar-title">
-            <h1>{activeView === 'morgue' ? 'Morgue Records' : activeView === 'leo' ? 'LEO Reports' : activeForm?.name || 'No Form Selected'}</h1>
-            {activeView === 'morgue' ? <span className="case-tag">Database</span> : activeView === 'leo' ? <span className="case-tag">Law Enforcement</span> : activeForm && <span className="case-tag">{activeForm.accessType || 'General'}</span>}
-          </div>
-          <div className="topbar-center">
-            <ServiceStatusTicker />
-          </div>
-          <div className="topbar-actions">
-            <span className="led" title={isAuthenticated ? 'Connected' : 'Offline'} style={{
-              width: 9, height: 9, borderRadius: '50%', flexShrink: 0,
-              background: isAuthenticated ? 'var(--teal)' : 'var(--amber)',
-              boxShadow: isAuthenticated ? '0 0 6px var(--teal)' : '0 0 6px var(--amber)',
-            }} />
-
-            <TimeDisplay compact />
-            {isMedicalExaminer && (
-            <div ref={bellRef} style={{ position: 'relative' }}>
-              <div className="icon-btn" title="Pending Autopsies" onClick={() => setShowAutopsyBell(p => !p)} style={{ position: 'relative' }}>
-                <i className="fas fa-bell" />
-                {pendingAutopsies.length > 0 && (
-                  <span style={{
-                    position: 'absolute', top: -4, right: -4, minWidth: 16, height: 16,
-                    borderRadius: 8, background: 'var(--danger)', color: '#fff',
-                    fontSize: 9, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    padding: '0 4px', lineHeight: 1,
-                  }}>{pendingAutopsies.length}</span>
-                )}
-              </div>
-              {showAutopsyBell && (
-                <div style={{
-                  position: 'absolute', top: '100%', right: 0, marginTop: 6, zIndex: 1100,
-                  width: 360, background: 'var(--bg-elevated)', border: '1px solid var(--border-accent)',
-                  borderRadius: 10, boxShadow: '0 12px 40px rgba(0,0,0,0.5)', overflow: 'hidden',
-                }}>
-                  <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--border)', fontSize: 11.5, fontWeight: 700, color: 'var(--text-muted)', letterSpacing: 0.5, textTransform: 'uppercase' }}>
-                    Pending Autopsies ({pendingAutopsies.length})
-                  </div>
-                  {pendingAutopsies.length === 0 ? (
-                    <div style={{ padding: '20px 14px', textAlign: 'center', fontSize: 12.5, color: 'var(--text-faint)' }}>
-                      No outstanding autopsies.
-                    </div>
-                  ) : (
-                    <div style={{ maxHeight: 320, overflow: 'auto' }}>
-                      {pendingAutopsies.map(a => (
-                        <div key={a.key} onClick={() => { setShowAssignedAutopsies(true); setShowAutopsyBell(false); }}
-                          style={{
-                            padding: '11px 14px', borderBottom: '1px solid var(--border)', cursor: 'pointer',
-                            transition: 'background 0.15s',
-                          }}
-                          onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-surface)'}
-                          onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-                        >
-                          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>
-                            {a.caseNum ? <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>Case {a.caseNum} - </span> : null}
-                            {a.name}{a.oocName ? <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> (({a.oocName}))</span> : ''}
-                          </div>
-                          {a.auditState === 'changes_requested' ? (
-                            <div style={{ marginTop: 4, fontSize: 11.5, color: 'var(--danger)', lineHeight: 1.4 }}>
-                              <strong>CHANGES NEEDED</strong>
-                              {a.audit?.decisionNote || a.audit?.reason ? ` - ${a.audit.decisionNote || a.audit.reason}` : ''}
-                              <div style={{ color: 'var(--text-faint)', fontSize: 10.5, marginTop: 2 }}>{a.assignedTo}</div>
-                            </div>
-                          ) : a.auditState === 'pending' ? (
-                            <div style={{ marginTop: 4, fontSize: 11.5, color: 'var(--amber)' }}>
-                              <i className="fas fa-hourglass-half" style={{ marginRight: 4 }} />AWAITING SUPERVISOR AUDIT
-                              <div style={{ color: 'var(--text-faint)', fontSize: 10.5, marginTop: 2 }}>{a.assignedTo}</div>
-                            </div>
-                          ) : (
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
-                              <span style={{ fontSize: 11, color: 'var(--teal)', fontFamily: 'var(--mono)' }}>
-                                <i className="fas fa-user-md" style={{ marginRight: 4, fontSize: 10 }} />{a.assignedTo}
-                              </span>
-                              <span style={{ fontSize: 10.5, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
-                                <i className="fas fa-clock" style={{ marginRight: 3 }} />{a.hours}h
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  <div style={{ padding: '10px 14px', borderTop: '1px solid var(--border)', textAlign: 'center' }}>
-                    <span style={{ fontSize: 11, color: 'var(--teal)', cursor: 'pointer' }}
-                      onClick={() => { setShowAssignedAutopsies(true); setShowAutopsyBell(false); }}>
-                      View All Assigned Autopsies →
-                    </span>
-                  </div>
-                </div>
-              )}
-            </div>
-            )}
-          </div>
-        </div>
-
-        {/* ═══ CONTENT ROW ═══ */}
-        <div className="content-row">
-
-          {/* ─── MAIN CONTENT ─── */}
-          <div className="main-content" key={activeView === 'morgue' ? 'morgue' : activeView === 'leo' ? 'leo' : activeForm?.firebaseKey || 'empty'}>
-            {activeView === 'leo' ? (
-              <div className="pmc pmc-embed">
-                <LeoView
-                  leo={leo}
-                  isAuthenticated={isAuthenticated}
-                  viewerName={displayName}
-                  onBackToRecords={() => { setActiveView('morgue'); setSelectedForm(null); setFormValues({}); }}
-                  recordsLabel="Morgue Records"
-                />
-              </div>
-            ) : activeView === 'morgue' ? (
-              <MorgueBrowser records={morgueRecords || []} isLoading={morgueLoading || isLoadingData} loadRecords={loadMorgueRecords} showNotification={showNotification} morgueScope={morgueScope}
-                isAuthenticated={isAuthenticated} characterName={characterName} user={realUser} accessLevel={realAccessLevel} />
-            ) : activeForm ? (
-              <>
-                <div className="doc-header">
-                  <div className="doc-eyebrow">{activeForm.category || 'Form'} / {activeForm.name}</div>
-                  <h2>{activeForm.name}</h2>
-                  {activeForm.formDescription && (
-                    <div className="doc-desc">
-                      <i className="fas fa-info-circle" style={{ marginTop: 1 }} />
-                      <span>{activeForm.formDescription}</span>
-                    </div>
-                  )}
-                  {isStaging && (
-                    <div style={{
-                      marginTop: 10, padding: '8px 12px', borderRadius: 7,
-                      background: 'var(--amber-dim)', border: '1px solid var(--amber)',
-                      color: 'var(--amber)', fontSize: 12, display: 'flex', gap: 8, alignItems: 'center',
-                    }}>
-                      <i className="fas fa-flask" />
-                      <span><strong>Staging Mode</strong> — Forms loaded from <code style={{ fontFamily: 'var(--mono)' }}>forms_staging</code></span>
-                    </div>
-                  )}
-                  {activeForm.firebaseKey === 'autopsy' && (
-                    <AuditStatusChip record={caseInfo?.entry} showReason style={{ marginTop: 10 }} />
-                  )}
-                </div>
-                <div className="doc-body">
-                  {formBackups.length > 0 && selectedForm && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14, padding: '8px 12px', background: 'var(--bg-elevated)', border: '1px solid var(--amber)', borderRadius: 8 }}>
-                      <i className="fas fa-history" style={{ color: 'var(--amber)' }} />
-                      <span style={{ fontSize: 12, color: 'var(--text)', flex: 1, minWidth: 0 }}>
-                        {formBackups.length} cleared draft{formBackups.length !== 1 ? 's' : ''} backed up (auto-delete after 48h) — restore to recover your work (incl. pasted images).
-                      </span>
-                      <div style={{ position: 'relative' }}>
-                        <button className="btn btn-primary" style={{ fontSize: 12, padding: '6px 14px', whiteSpace: 'nowrap' }} onClick={() => setBackupMenuOpen(o => !o)}>
-                          <i className="fas fa-undo me-1" />Restore progress
-                          <i className={`fas fa-chevron-${backupMenuOpen ? 'up' : 'down'}`} style={{ marginLeft: 6, fontSize: 9 }} />
-                        </button>
-                        {backupMenuOpen && (
-                          <div style={{ position: 'absolute', right: 0, top: 'calc(100% + 4px)', minWidth: 280, maxHeight: formBackups.length > 4 ? 280 : 'none', overflowY: formBackups.length > 4 ? 'auto' : 'visible', background: 'var(--bg-elevated)', border: '1px solid var(--border-accent)', borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.5)', zIndex: 60 }}>
-                            {formBackups.map((b, i) => (
-                              <button key={b.id} onClick={() => restoreBackup(b)} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, width: '100%', padding: '8px 12px', background: 'transparent', border: 'none', borderBottom: i < formBackups.length - 1 ? '1px solid var(--border)' : 'none', cursor: 'pointer', textAlign: 'left' }}>
-                                <span style={{ fontSize: 12, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 260 }}>
-                                  <i className="fas fa-undo me-1" style={{ color: 'var(--amber)', fontSize: 10 }} />
-                                  {summarizeDraft(b.data)}
-                                </span>
-                                <span style={{ fontSize: 10, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
-                                  <i className="fas fa-clock me-1" style={{ fontSize: 9 }} />Cleared {formatClearTime(b.ts)}
-                                </span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                      <button className="btn btn-ghost" style={{ fontSize: 12, padding: '6px 10px', whiteSpace: 'nowrap' }} onClick={dismissBackups}>
-                        Dismiss
-                      </button>
-                    </div>
-                  )}
-                  <div className="field-grid">
-                    {(activeForm.fields || []).filter(f => evaluateFieldVisibility(f, formValues)).map(field => (
-                      <div key={field.name} className={!field.layout || field.layout === 'full' ? 'full' : ''} style={{ display: 'contents' }}>
-                        <PrototypeFieldRenderer field={field} value={formValues[field.name]} onChange={val => handleChange(field.name, val)} allValues={formValues} onFieldChange={handleChange}
-                          factionsData={factionsData}
-                          morgueRecords={morgueRecords}
-                          isLoadingData={isLoadingData}
-                          loadMorgueRecords={loadMorgueRecords}
-                          showNotification={showNotification}
-                          currentUtcTime={currentUtcTime}
-                          finalSelectOptions={finalSelectOptions}
-                          agencyDataStore={agencyDataStore}
-                          setShowMapModal={setShowMapModal}
-                          setMapTargetField={setMapTargetField}
-                          isUploadingMapImage={isUploadingMapImage}
-                          isUploading={isUploading}
-                          toggleSavedReports={toggleSavedReports}
-                          openImagePreview={openImagePreview}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, color: 'var(--text-muted)', gap: 16 }}>
-                <i className="fas fa-file-medical" style={{ fontSize: 48, opacity: 0.3 }} />
-                <p style={{ fontSize: 15, margin: 0 }}>Select a form from the sidebar</p>
-              </div>
-            )}
-          </div>
-
-          {/* ─── RIGHT PANEL ─── */}
-          <div className={`right-panel${panelCollapsed && !basicMode ? ' collapsed' : ''}`}>
-              <div className="panel-card">
-                {basicMode ? (
-                  <div className="panel-section active">
-                    <div className="id-badge">
-                      <div className="id-avatar" style={{ background: 'var(--bg-surface)', color: 'var(--text-faint)', border: '1px solid var(--border-accent)' }}>
-                        <i className="fas fa-file-alt" />
-                      </div>
-                      <div>
-                        <div className="id-name">PHMC Forms</div>
-                        <div className="id-role">Basic Mode — Generate Forms</div>
-                      </div>
-                    </div>
-                    <div className="patient-note" style={{ background: 'var(--bg-surface)', color: 'var(--text-faint)', border: '1px solid var(--border)', marginTop: 14 }}>
-                      <span>ℹ️</span>
-                      <span>Select a form, fill it out, and use <strong>Preview</strong> to generate the BBCode. Sign-in is not required.</span>
-                    </div>
-                  </div>
-                ) : panelCollapsed ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10 }}>
-                  <div className="panel-icon-row" title="Profile" onClick={() => { setActiveMiscTab('profile'); setPanelCollapsed(false); }}>
-                    <i className="fas fa-user-circle" /> Profile
-                  </div>
-                  <div className="panel-icon-row" title="Misc" onClick={() => { setActiveMiscTab('misc'); setPanelCollapsed(false); }}>
-                    <i className="fas fa-cogs" /> Misc
-                  </div>
-                  <div className="panel-icon-row" title="Expand" onClick={() => setPanelCollapsed(false)}>
-                    <i className="fas fa-expand" /> Expand
-                  </div>
-                </div>
-                ) : (
-                  <>
-                <div className="panel-tabs">
-                  <div onClick={() => setActiveMiscTab('profile')}
-                    className={`panel-tab${activeMiscTab === 'profile' ? ' active' : ''}`}>
-                    <i className="fas fa-user-circle" /> Profile
-                  </div>
-                  <div onClick={() => setActiveMiscTab('misc')}
-                    className={`panel-tab${activeMiscTab === 'misc' ? ' active' : ''}`}>
-                    <i className="fas fa-cogs" /> Misc
-                  </div>
-                  <div onClick={() => setPanelCollapsed(true)}
-                    className="panel-tab panel-collapse-btn" title="Collapse panel">
-                    <i className="fas fa-chevron-right" />
-                  </div>
-                </div>
-
-              {activeMiscTab === 'profile' && (
-                <div className="panel-section active">
+  // Shared profile content: desktop top-bar popover + compact sheet Profile tab.
+  const profilePanelContent = (
+    <div className="panel-section active">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
                     <div style={{
                       width: 44, height: 44, borderRadius: '50%', flexShrink: 0,
@@ -1826,16 +1591,6 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                         <div className="patient-note" style={{ background: 'var(--amber-dim)', color: 'var(--amber)', border: '1px solid rgba(232,163,61,0.25)', marginBottom: 14 }}>
                           <span>ℹ️</span>
                           <span><strong>Non Employee</strong> — You have limited access. Morgue Records and public forms are available.</span>
-                        </div>
-                      )}
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, padding: '7px 0', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
-                        <span style={{ color: 'var(--text-faint)', flexShrink: 0 }}>{isPhmcMember ? 'Employee Name' : 'User'}</span>
-                        <span style={{ fontWeight: 600, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis' }}>{characterName || user?.username || 'Unknown'}</span>
-                      </div>
-                      {!isPhmcMember && profileDept && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, padding: '7px 0', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
-                          <span style={{ color: 'var(--text-faint)', flexShrink: 0 }}>Department</span>
-                          <span style={{ fontWeight: 600, textAlign: 'right' }}>{profileDept}</span>
                         </div>
                       )}
                       {credentialsLoading && (
@@ -2038,82 +1793,559 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                       </div>
                     </>
                   )}
-                </div>
-              )}
-
-              {activeMiscTab === 'misc' && (
-                <div className="panel-section active">
+    </div>
+  );
+  // Shared Misc content: desktop quiet rail + compact sheet Misc tab.
+  const miscPanelContent = (
+    <>
+                  <div className="misc-group-label">Reports &amp; fixes</div>
                   <div className="misc-item reports"
-                    onClick={() => handleNavToggleSavedReports()}>
+                    onClick={() => { closeMobilePanel(); handleNavToggleSavedReports(); }}>
                     <div className="misc-icon"><i className="fas fa-save" /></div>
                     <div><div className="misc-title">Saved Reports</div><div className="misc-sub">Load, attach, or delete drafts</div></div>
                     <div className="arrow">›</div>
                   </div>
                   <div className="misc-item fix-deployed"
-                    onClick={() => setShowFixDeployedReport(true)}>
+                    onClick={() => { closeMobilePanel(); setShowFixDeployedReport(true); }}>
                     <div className="misc-icon"><i className="fas fa-pen" /></div>
                     <div><div className="misc-title">Fix Deployed Report</div><div className="misc-sub">Edit a posted report in place</div></div>
                     <div className="arrow">›</div>
                   </div>
                   <div className="misc-item debug-fix-deployed"
-                    onClick={() => setShowDebugFixDeployed(true)}>
+                    onClick={() => { closeMobilePanel(); setShowDebugFixDeployed(true); }}>
                     <div className="misc-icon" style={{ background: 'var(--amber-dim)', color: 'var(--amber)' }}><i className="fas fa-bug" /></div>
                     <div><div className="misc-title">DEBUG - Fix Broken Deploys</div><div className="misc-sub">Load any report and edit BBCode in place</div></div>
                     <div className="arrow">›</div>
                   </div>
-                  <div className="misc-item business-card"
-                    onClick={() => setShowBusinessCard(true)}>
-                    <div className="misc-icon"><i className="fas fa-id-card" /></div>
-                    <div><div className="misc-title">Business Card</div><div className="misc-sub">Generate and upload your ID card</div></div>
-                    <div className="arrow">›</div>
-                  </div>
                   {selectedForm?.firebaseKey === 'autopsy' && (
-                    <div className="misc-item autopsy"
-                      onClick={() => setShowAssignedAutopsies(true)}>
-                      <div className="misc-icon"><i className="fas fa-microscope" /></div>
-                      <div><div className="misc-title">Assigned Autopsies</div><div className="misc-sub">Open your case queue</div></div>
-                      <div className="arrow">›</div>
-                    </div>
+                    <>
+                      <div className="misc-group-label">Tools</div>
+                      <div className="misc-item autopsy"
+                        onClick={() => { closeMobilePanel(); setShowAssignedAutopsies(true); }}>
+                        <div className="misc-icon"><i className="fas fa-microscope" /></div>
+                        <div><div className="misc-title">Assigned Autopsies</div><div className="misc-sub">Open your case queue</div></div>
+                        <div className="arrow">›</div>
+                      </div>
+                    </>
                   )}
+                  <div className="misc-group-label">Administration</div>
                   <div className="misc-item admin"
-                    onClick={() => navigateTo('/admin')}>
+                    onClick={() => { closeMobilePanel(); navigateTo('/admin'); }}>
                     <div className="misc-icon"><i className="fas fa-shield-alt" /></div>
                     <div><div className="misc-title">Admin Panel</div><div className="misc-sub">User management, form config</div></div>
                     <div className="arrow">›</div>
                   </div>
-                  <div className="misc-item" style={{ borderColor: formConsent ? 'var(--teal)' : 'var(--amber)' }}
-                    onClick={() => setShowConsentPrefs(true)}>
-                    <div className="misc-icon" style={{ background: formConsent ? 'var(--teal-dim)' : 'var(--amber-dim)', color: formConsent ? 'var(--teal)' : 'var(--amber)' }}>
-                      <i className="fas fa-toggle-on" /></div>
-                    <div><div className="misc-title">Auto-Deploy Preferences</div><div className="misc-sub">Manage which forms deploy to the forum</div></div>
-                    <div className="arrow">›</div>
+
+    </>
+  );
+
+  return (
+    <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}${mobileNavOpen ? ' mobile-nav-open' : ''}${mobilePanelOpen ? ' mobile-panel-open' : ''}${selectedForm ? ' has-mobile-dock' : ''}${debugDeployedReport ? ' has-debug-report' : ''}`}>
+
+      {/* ═══ MOBILE NAV BACKDROP ═══ */}
+      {(mobileNavOpen || mobilePanelOpen) && (
+        <div className="mobile-backdrop" role="presentation" onClick={closeMobileOverlays} />
+      )}
+
+      {/* ═══ LEFT SIDEBAR ═══ */}
+      <div className="sidebar" aria-label="Forms navigation">
+        <div className="sidebar-head">
+          <div className="brand-row">
+          <div className="brand">
+            <div className="brand-mark">
+<img src={phmcLogo} alt="PHMC" style={{ width: 22, height: 22, objectFit: 'contain' }} />            </div>
+            <div className="brand-text">
+              <div className="t1">PHMC Tools</div>
+              <div className="t2">{isAuthenticated ? characterName || 'Authenticated' : 'Not signed in'}</div>
+            </div>
+          </div>
+          <button
+            className="icon-btn sidebar-collapse-btn"
+            onClick={toggleSidebar}
+            title="Collapse sidebar"
+            aria-label="Collapse sidebar"
+          >
+            <i className="fas fa-chevron-left" />
+          </button>
+          <button
+            type="button"
+            className="icon-btn mobile-drawer-close"
+            onClick={() => setMobileNavOpen(false)}
+            title="Close menu"
+            aria-label="Close forms menu"
+          >
+            <i className="fas fa-times" />
+          </button>
+          </div>
+          <div className="search-box">
+            <input ref={searchRef} type="text" placeholder="Search forms…" value={searchTerm}
+              onChange={e => setSearchTerm(e.target.value)} />
+          </div>
+        </div>
+        <div className="form-tree">
+          {!basicMode && (
+            <>
+              <div className={`cat${!collapsedCats.has('LEO Access') ? ' open' : ''}`}>
+                <div className="cat-head" onClick={() => toggleCat('LEO Access')}><span>LEO Access</span><span className="chev">▶</span></div>
+                <div className="cat-items">
+                  <div onClick={() => { setActiveView('morgue'); setSelectedForm(null); setFormValues({}); setMobileNavOpen(false); }}
+                    className={`form-item${activeView === 'morgue' ? ' active' : ''}`}>
+                    <span className="dot" />Morgue Records
                   </div>
+                  <div onClick={() => { setActiveView('leo'); setSelectedForm(null); setFormValues({}); setMobileNavOpen(false); }}
+                    className={`form-item${activeView === 'leo' ? ' active' : ''}`}>
+                    <span className="dot" />LEO Reports
+                  </div>
+                </div>
+              </div>
+
+              {isPhmcMember && (
+              <div className={`cat${!collapsedCats.has('Administration') ? ' open' : ''}`}>
+                <div className="cat-head" onClick={() => toggleCat('Administration')}><span>Administration</span><span className="chev">▶</span></div>
+                <div className="cat-items">
+                  <div onClick={() => { setMobileNavOpen(false); navigateTo('/admin'); }} className="form-item">
+                    Admin Panel
+                  </div>
+                </div>
+              </div>
+              )}
+            </>
+          )}
+          {Object.entries(groupedForms).map(([cat, forms]) => (
+            <div key={cat} className={`cat${!collapsedCats.has(cat) ? ' open' : ''}`}>
+              <div className="cat-head" onClick={() => toggleCat(cat)}><span>{cat}</span><span className="chev">▶</span></div>
+              <div className="cat-items">
+                {forms.map(form => (
+                  <div key={form.firebaseKey}
+                    onClick={() => { setSelectedForm(form); setFormValues(prev => {
+                      // Preserve live OAuth credentials across form switches so
+                      // the restore effect can merge them back (Fix E).
+                      const keep = {};
+                      CREDENTIAL_KEYS.forEach(k => { if (prev[k]) keep[k] = prev[k]; });
+                      return keep;
+                    }); clearBBCode(); setActiveView('forms'); setMobileNavOpen(false); }}
+                    className={`form-item${selectedForm?.firebaseKey === form.firebaseKey ? ' active' : ''}`}>
+                    <span className="dot" />{form.name}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* ═══ MAIN WRAPPER ═══ */}
+      <div className="main-wrap">
+
+        {/* ═══ TOP BAR ═══ */}
+        <div className="topbar">
+          <button
+            type="button"
+            className="icon-btn mobile-menu-btn"
+            onClick={openMobileNav}
+            title="Forms menu"
+            aria-label="Open forms menu"
+            aria-expanded={mobileNavOpen}
+          >
+            <i className="fas fa-bars" />
+          </button>
+          <button
+            className="icon-btn sidebar-toggle"
+            onClick={toggleSidebar}
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-expanded={!sidebarCollapsed}
+          >
+            <i className={`fas ${sidebarCollapsed ? 'fa-chevron-right' : 'fa-chevron-left'}`} />
+          </button>
+          <div className="topbar-title">
+            <h1>{activeView === 'morgue' ? 'Morgue Records' : activeView === 'leo' ? 'LEO Reports' : activeForm?.name || 'No Form Selected'}</h1>
+            {activeView === 'morgue' ? <span className="case-tag">Database</span> : activeView === 'leo' ? <span className="case-tag">Law Enforcement</span> : activeForm && <span className="case-tag">{activeForm.accessType || 'General'}</span>}
+          </div>
+          <div className="topbar-center">
+            <ServiceStatusTicker />
+          </div>
+          <div className="topbar-actions">
+            <span className="led" title={isAuthenticated ? 'Connected' : 'Offline'} style={{
+              width: 9, height: 9, borderRadius: '50%', flexShrink: 0,
+              background: isAuthenticated ? 'var(--teal)' : 'var(--amber)',
+              boxShadow: isAuthenticated ? '0 0 6px var(--teal)' : '0 0 6px var(--amber)',
+            }} />
+
+            <TimeDisplay compact className="desktop-time" />
+            <TimeDisplay short />
+            {isMedicalExaminer && (
+            <div ref={bellRef} style={{ position: 'relative' }}>
+              <button type="button" className="icon-btn" title="Pending Autopsies" aria-label="Pending Autopsies" aria-expanded={showAutopsyBell} onClick={() => { setProfilePopoverOpen(false); setShowAutopsyBell(p => !p); }} style={{ position: 'relative' }}>
+                <i className="fas fa-bell" />
+                {pendingAutopsies.length > 0 && (
+                  <span style={{
+                    position: 'absolute', top: -4, right: -4, minWidth: 16, height: 16,
+                    borderRadius: 8, background: 'var(--danger)', color: '#fff',
+                    fontSize: 9, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    padding: '0 4px', lineHeight: 1,
+                  }}>{pendingAutopsies.length}</span>
+                )}
+              </button>
+              {showAutopsyBell && (
+                <div className="autopsy-bell-popover" style={{
+                  position: 'absolute', top: '100%', right: 0, marginTop: 6, zIndex: 1100,
+                  width: 'min(360px, calc(100vw - 24px))', background: 'var(--bg-elevated)', border: '1px solid var(--border-accent)',
+                  borderRadius: 10, boxShadow: '0 12px 40px rgba(0,0,0,0.5)', overflow: 'hidden',
+                }}>
+                  <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--border)', fontSize: 11.5, fontWeight: 700, color: 'var(--text-muted)', letterSpacing: 0.5, textTransform: 'uppercase' }}>
+                    Pending Autopsies ({pendingAutopsies.length})
+                  </div>
+                  {pendingAutopsies.length === 0 ? (
+                    <div style={{ padding: '20px 14px', textAlign: 'center', fontSize: 12.5, color: 'var(--text-faint)' }}>
+                      No outstanding autopsies.
+                    </div>
+                  ) : (
+                    <div style={{ maxHeight: 320, overflow: 'auto' }}>
+                      {pendingAutopsies.map(a => (
+                        <div key={a.key} onClick={() => { setShowAssignedAutopsies(true); setShowAutopsyBell(false); }}
+                          style={{
+                            padding: '11px 14px', borderBottom: '1px solid var(--border)', cursor: 'pointer',
+                            transition: 'background 0.15s',
+                          }}
+                          onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-surface)'}
+                          onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                        >
+                          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>
+                            {a.caseNum ? <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>Case {a.caseNum} - </span> : null}
+                            {a.name}{a.oocName ? <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> (({a.oocName}))</span> : ''}
+                          </div>
+                          {a.auditState === 'changes_requested' ? (
+                            <div style={{ marginTop: 4, fontSize: 11.5, color: 'var(--danger)', lineHeight: 1.4 }}>
+                              <strong>CHANGES NEEDED</strong>
+                              {a.audit?.decisionNote || a.audit?.reason ? ` - ${a.audit.decisionNote || a.audit.reason}` : ''}
+                              <div style={{ color: 'var(--text-faint)', fontSize: 10.5, marginTop: 2 }}>{a.assignedTo}</div>
+                            </div>
+                          ) : a.auditState === 'pending' ? (
+                            <div style={{ marginTop: 4, fontSize: 11.5, color: 'var(--amber)' }}>
+                              <i className="fas fa-hourglass-half" style={{ marginRight: 4 }} />AWAITING SUPERVISOR AUDIT
+                              <div style={{ color: 'var(--text-faint)', fontSize: 10.5, marginTop: 2 }}>{a.assignedTo}</div>
+                            </div>
+                          ) : (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+                              <span style={{ fontSize: 11, color: 'var(--teal)', fontFamily: 'var(--mono)' }}>
+                                <i className="fas fa-user-md" style={{ marginRight: 4, fontSize: 10 }} />{a.assignedTo}
+                              </span>
+                              <span style={{ fontSize: 10.5, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
+                                <i className="fas fa-clock" style={{ marginRight: 3 }} />{a.hours}h
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div style={{ padding: '10px 14px', borderTop: '1px solid var(--border)', textAlign: 'center' }}>
+                    <span style={{ fontSize: 11, color: 'var(--teal)', cursor: 'pointer' }}
+                      onClick={() => { setShowAssignedAutopsies(true); setShowAutopsyBell(false); }}>
+                      View All Assigned Autopsies →
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+            )}
+            <div className="topbar-profile-wrap" ref={profileWrapRef}>
+              <button
+                type="button"
+                className={`mobile-profile-btn${debugDeployedReport ? ' has-debug' : ''}${profilePopoverOpen ? ' is-open' : ''}`}
+                onClick={() => {
+                  if (isCompactLayout) {
+                    setProfilePopoverOpen(false);
+                    setShowAutopsyBell(false);
+                    openMobilePanel('profile');
+                  } else {
+                    setShowAutopsyBell(false);
+                    setProfilePopoverOpen(prev => !prev);
+                  }
+                }}
+                title="Profile & account"
+                aria-label="Profile and account"
+                aria-haspopup="dialog"
+                aria-expanded={isCompactLayout ? mobilePanelOpen : profilePopoverOpen}
+              >
+                {profileInitials}
+              </button>
+              {!isCompactLayout && profilePopoverOpen && (
+                <div className="profile-popover" role="dialog" aria-label="Profile and account">
+                  {profilePanelContent}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* ═══ CONTEXT BANNER (debug / in-place edit, all sizes) ═══ */}
+        {selectedForm && (debugDeployedReport || editingDeployedReport) && (
+          <div className={`mobile-context-banner${debugDeployedReport ? ' debug' : ' edit'}`} role="status">
+            <i className={`fas ${debugDeployedReport ? 'fa-bug' : 'fa-pen'}`} />
+            <span className="mobile-context-text">
+              {debugDeployedReport ? (
+                <><strong>DEBUG report loaded</strong> — {debugDeployedReport.author} · {debugDeployedReport.label}</>
+              ) : (
+                <><strong>Editing deployed report</strong>{editingDeployedReport.label ? ` — ${editingDeployedReport.label}` : ''} · Save queues an in-place edit.</>
+              )}
+            </span>
+            <button
+              type="button"
+              className="mobile-context-cancel"
+              onClick={() => {
+                if (debugDeployedReport) setDebugDeployedReport(null);
+                else setEditingDeployedReport(null);
+              }}
+              aria-label={debugDeployedReport ? 'Cancel debug report' : 'Cancel edit'}
+              title="Cancel"
+            >
+              <i className="fas fa-times" />
+            </button>
+          </div>
+        )}
+
+        {/* ═══ CONTENT ROW ═══ */}
+        <div className="content-row">
+
+          {/* ─── MAIN CONTENT ─── */}
+          <div className="main-content" key={activeView === 'morgue' ? 'morgue' : activeView === 'leo' ? 'leo' : activeForm?.firebaseKey || 'empty'}>
+            {activeView === 'leo' ? (
+              <div className="pmc pmc-embed">
+                <LeoView
+                  leo={leo}
+                  isAuthenticated={isAuthenticated}
+                  viewerName={displayName}
+                  onBackToRecords={() => { setActiveView('morgue'); setSelectedForm(null); setFormValues({}); }}
+                  recordsLabel="Morgue Records"
+                />
+              </div>
+            ) : activeView === 'morgue' ? (
+              <MorgueBrowser records={morgueRecords || []} isLoading={morgueLoading || isLoadingData} loadRecords={loadMorgueRecords} showNotification={showNotification} morgueScope={morgueScope}
+                isAuthenticated={isAuthenticated} characterName={characterName} user={realUser} accessLevel={realAccessLevel} />
+            ) : activeForm ? (
+              <>
+                <div className="doc-header">
+                  <div className="doc-eyebrow">{activeForm.category || 'Form'} / {activeForm.name}</div>
+                  <h2>{activeForm.name}</h2>
+                  {activeForm.formDescription && (
+                    <div className="doc-desc">
+                      <i className="fas fa-info-circle" style={{ marginTop: 1 }} />
+                      <span>{activeForm.formDescription}</span>
+                    </div>
+                  )}
+                  {isStaging && (
+                    <div style={{
+                      marginTop: 10, padding: '8px 12px', borderRadius: 7,
+                      background: 'var(--amber-dim)', border: '1px solid var(--amber)',
+                      color: 'var(--amber)', fontSize: 12, display: 'flex', gap: 8, alignItems: 'center',
+                    }}>
+                      <i className="fas fa-flask" />
+                      <span><strong>Staging Mode</strong> — Forms loaded from <code style={{ fontFamily: 'var(--mono)' }}>forms_staging</code></span>
+                    </div>
+                  )}
+                  {activeForm.firebaseKey === 'autopsy' && (
+                    <AuditStatusChip record={caseInfo?.entry} showReason style={{ marginTop: 10 }} />
+                  )}
+                </div>
+                <div className="doc-body">
+                  {formBackups.length > 0 && selectedForm && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14, padding: '8px 12px', background: 'var(--bg-elevated)', border: '1px solid var(--amber)', borderRadius: 8 }}>
+                      <i className="fas fa-history" style={{ color: 'var(--amber)' }} />
+                      <span style={{ fontSize: 12, color: 'var(--text)', flex: 1, minWidth: 0 }}>
+                        {formBackups.length} cleared draft{formBackups.length !== 1 ? 's' : ''} backed up (auto-delete after 48h) — restore to recover your work (incl. pasted images).
+                      </span>
+                      <div style={{ position: 'relative' }}>
+                        <button className="btn btn-primary" style={{ fontSize: 12, padding: '6px 14px', whiteSpace: 'nowrap' }} onClick={() => setBackupMenuOpen(o => !o)}>
+                          <i className="fas fa-undo me-1" />Restore progress
+                          <i className={`fas fa-chevron-${backupMenuOpen ? 'up' : 'down'}`} style={{ marginLeft: 6, fontSize: 9 }} />
+                        </button>
+                        {backupMenuOpen && (
+                          <div style={{ position: 'absolute', right: 0, top: 'calc(100% + 4px)', minWidth: 280, maxHeight: formBackups.length > 4 ? 280 : 'none', overflowY: formBackups.length > 4 ? 'auto' : 'visible', background: 'var(--bg-elevated)', border: '1px solid var(--border-accent)', borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.5)', zIndex: 60 }}>
+                            {formBackups.map((b, i) => (
+                              <button key={b.id} onClick={() => restoreBackup(b)} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, width: '100%', padding: '8px 12px', background: 'transparent', border: 'none', borderBottom: i < formBackups.length - 1 ? '1px solid var(--border)' : 'none', cursor: 'pointer', textAlign: 'left' }}>
+                                <span style={{ fontSize: 12, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 260 }}>
+                                  <i className="fas fa-undo me-1" style={{ color: 'var(--amber)', fontSize: 10 }} />
+                                  {summarizeDraft(b.data)}
+                                </span>
+                                <span style={{ fontSize: 10, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
+                                  <i className="fas fa-clock me-1" style={{ fontSize: 9 }} />Cleared {formatClearTime(b.ts)}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <button className="btn btn-ghost" style={{ fontSize: 12, padding: '6px 10px', whiteSpace: 'nowrap' }} onClick={dismissBackups}>
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+                  <div className="field-grid">
+                    {(activeForm.fields || []).filter(f => evaluateFieldVisibility(f, formValues)).map(field => (
+                      <div key={field.name} className={!field.layout || field.layout === 'full' ? 'full' : ''} style={{ display: 'contents' }}>
+                        <PrototypeFieldRenderer field={field} value={formValues[field.name]} onChange={val => handleChange(field.name, val)} allValues={formValues} onFieldChange={handleChange}
+                          factionsData={factionsData}
+                          morgueRecords={morgueRecords}
+                          isLoadingData={isLoadingData}
+                          loadMorgueRecords={loadMorgueRecords}
+                          showNotification={showNotification}
+                          currentUtcTime={currentUtcTime}
+                          finalSelectOptions={finalSelectOptions}
+                          agencyDataStore={agencyDataStore}
+                          setShowMapModal={setShowMapModal}
+                          setMapTargetField={setMapTargetField}
+                          isUploadingMapImage={isUploadingMapImage}
+                          isUploading={isUploading}
+                          toggleSavedReports={toggleSavedReports}
+                          openImagePreview={openImagePreview}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <footer className="form-footer" aria-label="Form actions">
+                  <div className="form-footer-progress">
+                    <div className="form-footer-bar" aria-hidden="true"><span style={{ width: `${pct}%` }} /></div>
+                    <span className="form-footer-pct">{filledFields}/{totalFields} · {pct}%</span>
+                  </div>
+                  <div className="form-footer-actions">
+                    {debugDeployedReport ? (
+                      <>
+                        <button type="button" className="btn btn-ghost form-footer-btn" onClick={() => setDebugDeployedReport(null)}>
+                          <i className="fas fa-times me-1" /> Cancel
+                        </button>
+                        <button type="button" className="btn form-footer-btn form-footer-debug" onClick={handleDebugDeploy} disabled={debugDeploying}
+                          title={`Deploy debug report edit for ${debugDeployedReport.author} — ${debugDeployedReport.label}`}>
+                          <i className={`fas ${debugDeploying ? 'fa-spinner fa-spin' : 'fa-bug'} me-1`} />
+                          {debugDeploying ? 'Deploying…' : 'Deploy Debug Report'}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button type="button" className="btn btn-ghost form-footer-btn" onClick={handleClearForm} title="Clear form (draft is backed up)">
+                          <i className="fas fa-trash-alt me-1" /> Clear
+                        </button>
+                        {(selectedForm?.firebaseKey || '') === 'autopsy' && !showAssignedAutopsies && !showCaseInfo && (
+                          <button type="button" className="btn btn-ghost form-footer-btn form-footer-teal"
+                            onClick={() => { caseInfo ? setShowCaseInfo(true) : setShowAssignedAutopsies(true); }}>
+                            <i className="fas fa-book me-1" /> {caseInfo ? 'View Case Info' : 'View Assignments'}
+                          </button>
+                        )}
+                        {!basicMode && (
+                          <button type="button" className="btn btn-primary form-footer-btn" onClick={handleSaveAndQueue} title="Save & Queue">
+                            <i className={`fas ${editingDeployedReport ? 'fa-pen' : (isDeployTracked && !formConsent ? 'fa-copy' : 'fa-cloud-upload-alt')} me-1`} />
+                            {editingDeployedReport ? 'Save Edit' : (isDeployTracked && !formConsent ? 'Save & Copy' : 'Save & Queue')}
+                          </button>
+                        )}
+                        {basicMode && (
+                          <button type="button" className="btn btn-primary form-footer-btn" onClick={() => {
+                            generateBBCode();
+                            if (isCompactLayout) { openMobilePanel('preview'); showNotification('BBCode generated!', 'success'); }
+                            else setDesktopPreviewOpen(true);
+                          }}>
+                            <i className="fas fa-code me-1" /> Preview BBCode
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </footer>
+              </>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, color: 'var(--text-muted)', gap: 16 }}>
+                <i className="fas fa-file-medical" style={{ fontSize: 48, opacity: 0.3 }} />
+                <p style={{ fontSize: 15, margin: 0 }}>Select a form to get started</p>
+              </div>
+            )}
+          </div>
+
+          {/* ─── RIGHT PANEL ─── */}
+          <div className={`right-panel${panelCollapsedNow ? ' collapsed' : ''}`} data-mobile-view={mobilePanelView || undefined}>
+              <div className="mobile-sheet-head">
+                <span className="mobile-sheet-title">
+                  {mobilePanelView === 'preview'
+                    ? (<><i className="fas fa-code" /> Preview &amp; BBCode</>)
+                    : activeMiscTab === 'misc' && !basicMode
+                      ? (<><i className="fas fa-cogs" /> Profile &amp; Tools</>)
+                      : (<><i className="fas fa-user-circle" /> {basicMode ? 'PHMC Forms' : 'Profile'}</>)}
+                </span>
+                <button type="button" className="icon-btn mobile-sheet-close" onClick={closeMobilePanel} aria-label="Close panel" title="Close">
+                  <i className="fas fa-times" />
+                </button>
+              </div>
+              <div className="panel-card">
+                {basicMode ? (
+                  <div className="panel-section active">
+                    <div className="id-badge">
+                      <div className="id-avatar" style={{ background: 'var(--bg-surface)', color: 'var(--text-faint)', border: '1px solid var(--border-accent)' }}>
+                        <i className="fas fa-file-alt" />
+                      </div>
+                      <div>
+                        <div className="id-name">PHMC Forms</div>
+                        <div className="id-role">Basic Mode — Generate Forms</div>
+                      </div>
+                    </div>
+                    <div className="patient-note" style={{ background: 'var(--bg-surface)', color: 'var(--text-faint)', border: '1px solid var(--border)', marginTop: 14 }}>
+                      <span>ℹ️</span>
+                      <span>Select a form, fill it out, and use <strong>Preview</strong> to generate the BBCode. Sign-in is not required.</span>
+                    </div>
+                  </div>
+                ) : panelCollapsedNow ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10 }}>
+                  <div className="panel-icon-row" title="Profile" onClick={() => { selectPanelTab('profile'); setPanelCollapsed(false); }}>
+                    <i className="fas fa-user-circle" /> Profile
+                  </div>
+                  <div className="panel-icon-row" title="Misc" onClick={() => { selectPanelTab('misc'); setPanelCollapsed(false); }}>
+                    <i className="fas fa-cogs" /> Misc
+                  </div>
+                  <div className="panel-icon-row" title="Expand" onClick={() => setPanelCollapsed(false)}>
+                    <i className="fas fa-expand" /> Expand
+                  </div>
+                </div>
+                ) : (
+                  <>
+                <div className="panel-tabs" role="tablist" aria-label="Profile and tools">
+                  <button type="button" role="tab" aria-selected={activeMiscTab === 'profile'} onClick={() => selectPanelTab('profile')}
+                    className={`panel-tab${activeMiscTab === 'profile' ? ' active' : ''}`}>
+                    <i className="fas fa-user-circle" /> Profile
+                  </button>
+                  <button type="button" role="tab" aria-selected={activeMiscTab === 'misc'} onClick={() => selectPanelTab('misc')}
+                    className={`panel-tab${activeMiscTab === 'misc' ? ' active' : ''}`}>
+                    <i className="fas fa-cogs" /> Misc
+                  </button>
+                  <button type="button" onClick={() => setPanelCollapsed(true)}
+                    className="panel-tab panel-collapse-btn" title="Collapse panel" aria-label="Collapse panel">
+                    <i className="fas fa-chevron-right" />
+                  </button>
+                </div>
+
+              {isCompactLayout && activeMiscTab === 'profile' && profilePanelContent}
+
+              {(!isCompactLayout || activeMiscTab === 'misc') && (
+                <div className="panel-section active">
+                  {miscPanelContent}
                 </div>
               )}
                   </>
                 )}
             </div>
 
-            {!(panelCollapsed && !basicMode) && (
-            <div className="panel-card" style={{ overflow: 'visible' }}>
+            {!panelCollapsedNow && (
+            <div className="panel-card bbcode-card" style={{ overflow: 'visible' }}>
               <div className="bbcode-panel">
                 {/* Status at a glance (replaces the essay hint box below). */}
-                {isDeployTracked && !(panelCollapsed && !basicMode) && (
-                  <div style={{
-                    display: 'flex', alignItems: 'center', gap: 7, marginBottom: 8,
-                    padding: '6px 10px', borderRadius: 6, fontSize: 11.5,
-                    background: formConsent ? 'var(--teal-dim)' : 'var(--amber-dim)',
-                    border: `1px solid ${formConsent ? 'var(--teal)' : 'var(--amber)'}`,
-                    color: formConsent ? 'var(--teal)' : 'var(--amber)',
-                  }}>
+                {isDeployTracked && !panelCollapsedNow && (
+                  <div className={`bbcode-status-row ${formConsent ? 'auto' : 'manual'}`}>
                     <i className={`fas ${formConsent ? 'fa-robot' : 'fa-hand-pointer'}`} />
                     <strong>{formConsent ? 'Auto-deploy on' : 'Manual mode'}</strong>
-                    <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>
+                    <span className="bbcode-status-text">
                       {formConsent ? '— Save & Queue does everything' : '— save, copy, post yourself'}
                     </span>
                   </div>
                 )}
-                {bbcodeToolsVisible && !(panelCollapsed && !basicMode) && (
+                {bbcodeToolsVisible && !panelCollapsedNow && (
                 <button
                   type="button"
                   className={`bbcode-banner ${generatedTitle ? 'success' : ''}`}
@@ -2132,24 +2364,12 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                   {generatedTitle && <i className="fas fa-copy" style={{ marginLeft: 'auto', fontSize: 11, opacity: 0.6 }} />}
                 </button>
                 )}
-                {bbcodeToolsVisible && (() => {
-                  const tpl = String(activeForm?.template || '');
-                  const missing = (activeForm?.fields || [])
-                    .filter(f => tpl.includes(`{{${f.name}}}`))
-                    .filter(f => {
-                      const v = formValues[f.name];
-                      return v === undefined || v === null || (typeof v === 'string' && !v.trim()) || (Array.isArray(v) && !v.length);
-                    })
-                    .map(f => f.label || f.name);
-                  if (tpl.includes('{{phmcSignature}}') && !String(formValues.phmcSignature || '').trim()) missing.push('Employee Signature');
-                  if (!showBBCode || missing.length === 0) return null;
-                  return (
-                    <div style={{ marginBottom: 6, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)', border: '1px solid var(--amber)', color: 'var(--amber)', fontSize: 10.5, lineHeight: 1.5 }}>
-                      <i className="fas fa-exclamation-triangle me-1" />Missing: <strong>{missing.join(' · ')}</strong>
-                    </div>
-                  );
-                })()}
-                {!(panelCollapsed && !basicMode) && (
+                {bbcodeToolsVisible && showBBCode && missingTemplateFields.length > 0 && (
+                  <div className="bbcode-missing-note">
+                    <i className="fas fa-exclamation-triangle me-1" />Missing: <strong>{missingTemplateFields.join(' · ')}</strong>
+                  </div>
+                )}
+                {!panelCollapsedNow && (
                 <pre className="bbcode-pre" style={{ maxHeight: showBBCode ? '220px' : '60px' }}>
                   {showBBCode && generatedBBCode
                     ? generatedBBCode
@@ -2158,17 +2378,18 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                 )}
                 {/* Save lives in the floating action row (bottom-right, next to
                     Clear) — no duplicate primary here. Panel keeps preview/copy. */}
-                <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                <div className="bbcode-actions">
                   {bbcodeToolsVisible && (
-                  <button className="btn btn-ghost" style={{ flex: 1, fontSize: 12, justifyContent: 'center', borderColor: 'var(--teal)', color: 'var(--teal)' }} onClick={() => {
+                  <button type="button" className="btn btn-ghost bbcode-preview-btn" onClick={() => {
                     generateBBCode();
-                    showNotification('BBCode generated!', 'success');
+                    if (!isCompactLayout) setDesktopPreviewOpen(true);
+                    else showNotification('BBCode generated!', 'success');
                   }}>
-                    <i className="fas fa-code me-1" /> {generatedBBCode ? 'Regenerate' : 'Preview'}
+                    <i className="fas fa-code me-1" /> {!isCompactLayout ? 'Preview' : (generatedBBCode ? 'Regenerate' : 'Preview')}
                   </button>
                   )}
                   {bbcodeToolsVisible && generatedBBCode && !(isDeployTracked && !formConsent) && (
-                  <button className="btn btn-ghost" style={{ flex: 1, fontSize: 12, justifyContent: 'center' }}
+                  <button type="button" className="btn btn-ghost bbcode-copy-btn"
                     onClick={() => navigator.clipboard.writeText(generatedBBCode).then(() => showNotification('BBCode copied!', 'success'))}>
                     <i className="fas fa-copy me-1" /> Copy BBCode
                   </button>
@@ -2238,7 +2459,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                     </button>
                     </div>
                     )}
-                    {showManualPostGuide && isCoronerOrMassFatal && !(panelCollapsed && !basicMode) && (
+                    {showManualPostGuide && isCoronerOrMassFatal && !panelCollapsedNow && (
                     <a href="https://phmc.gta.world/posting.php?mode=post&f=267" target="_blank" rel="noopener noreferrer"
                       style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, padding: '7px 9px', borderRadius: 8, background: 'var(--bg-surface)', border: '1px solid var(--teal)', color: 'var(--teal)', textDecoration: 'none', fontSize: 11.5, fontWeight: 600 }}>
                       {phmcAgency?.logo ? (
@@ -2290,91 +2511,127 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
         </div>
       </div>
 
-      {/* ─── Modals ─── */}
-      {debugDeployedReport && (
-        <div style={{ position: 'fixed', right: 0, top: '50%', transform: 'translateY(-50%)', zIndex: 1300, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
-          <button
-            type="button"
-            onClick={handleDebugDeploy}
-            disabled={debugDeploying}
-            title={`Edit existing forum BBCode in place for ${debugDeployedReport.author} — ${debugDeployedReport.label}`}
-            style={{
-              padding: '10px 14px 10px 12px', border: '1px solid var(--amber)', borderRight: 'none',
-              borderTopLeftRadius: 8, borderBottomLeftRadius: 8, background: 'var(--bg-elevated)',
-              color: 'var(--amber)', fontFamily: 'var(--mono)', fontSize: 11, fontWeight: 700,
-              letterSpacing: 0.4, cursor: debugDeploying ? 'wait' : 'pointer',
-              boxShadow: '0 8px 24px rgba(0,0,0,0.45)', whiteSpace: 'nowrap',
-              opacity: debugDeploying ? 0.7 : 1,
-            }}
-          >
-            <i className={`fas ${debugDeploying ? 'fa-spinner fa-spin' : 'fa-bug'} me-1`} /> {debugDeploying ? 'DEPLOYING…' : 'DEPLOY DEBUG REPORT'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setDebugDeployedReport(null)}
-            title="Cancel debug report edit"
-            style={{
-              padding: '3px 8px', border: '1px solid var(--border)', borderRight: 'none',
-              borderTopLeftRadius: 6, borderBottomLeftRadius: 6, background: 'var(--bg-elevated)',
-              color: 'var(--text-muted)', fontSize: 10, cursor: 'pointer',
-            }}
-          >
-            ✕ Cancel
-          </button>
+      {/* ─── Desktop Preview & BBCode dialog (>=1200px rail trigger) ─── */}
+      {desktopPreviewOpen && !isCompactLayout && (
+        <div className="modal-overlay open preview-dialog-overlay" role="presentation" onClick={() => setDesktopPreviewOpen(false)} style={{ display: 'flex', zIndex: 1150 }}>
+          <div className="modal-box preview-dialog-modal" role="dialog" aria-modal="true" aria-labelledby="preview-dialog-title" onClick={e => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3 id="preview-dialog-title"><i className="fas fa-code" style={{ color: 'var(--teal)' }} /> Preview &amp; BBCode</h3>
+              <button type="button" className="modal-close" onClick={() => setDesktopPreviewOpen(false)} aria-label="Close preview">✕</button>
+            </div>
+            <div className="modal-body">
+              {isDeployTracked && (
+                <div className={`bbcode-status-row ${formConsent ? 'auto' : 'manual'}`}>
+                  <i className={`fas ${formConsent ? 'fa-robot' : 'fa-hand-pointer'}`} />
+                  <strong>{formConsent ? 'Auto-deploy on' : 'Manual mode'}</strong>
+                  <span>{formConsent ? '— Save & Queue does everything' : '— save, copy, post yourself'}</span>
+                </div>
+              )}
+              {bbcodeToolsVisible && (
+                <div className="preview-dialog-title-row">
+                  <span className="preview-dialog-label">Generated title</span>
+                  <div className="preview-dialog-title">
+                    <strong>{generatedTitle || 'Generated BBCode will appear here'}</strong>
+                    {generatedTitle && (
+                      <button type="button" className="icon-btn preview-dialog-copy" title="Copy title" aria-label="Copy generated title"
+                        onClick={() => { navigator.clipboard.writeText(generatedTitle); showNotification('Title copied!', 'check-circle'); }}>
+                        <i className="fas fa-copy" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              {bbcodeToolsVisible && showBBCode && missingTemplateFields.length > 0 && (
+                <div className="bbcode-missing-note">
+                  <i className="fas fa-exclamation-triangle me-1" />Missing: <strong>{missingTemplateFields.join(' · ')}</strong>
+                </div>
+              )}
+              <pre className="bbcode-pre preview-dialog-pre">
+                {showBBCode && generatedBBCode
+                  ? generatedBBCode
+                  : 'Select a form, fill it out, and click "Preview" to generate the BBCode.'}
+              </pre>
+            </div>
+            <div className="modal-foot">
+              <button type="button" className="btn btn-ghost" onClick={() => setDesktopPreviewOpen(false)}>Close</button>
+              {bbcodeToolsVisible && (
+                <button type="button" className="btn btn-ghost" onClick={() => { generateBBCode(); showNotification('BBCode generated!', 'success'); }}>
+                  <i className="fas fa-code me-1" /> Regenerate
+                </button>
+              )}
+              {bbcodeToolsVisible && generatedBBCode && !(isDeployTracked && !formConsent) && (
+                <button type="button" className="btn btn-primary" onClick={() => navigator.clipboard.writeText(generatedBBCode).then(() => showNotification('BBCode copied!', 'success'))}>
+                  <i className="fas fa-copy me-1" /> Copy BBCode
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
-      {/* ─── Floating action row: progress + clear + book FAB (autopsy only) ─── */}
+      {/* ─── Modals ─── */}
+      {/* ─── Mobile bottom action dock (<=900px): replaces the floating row/FAB ─── */}
       {selectedForm && (
-      fabCollapsed ? (
-        <button
-          type="button"
-          onClick={() => setFabCollapsed(false)}
-          title="Show form actions"
-          aria-label="Show form actions"
-          style={{ position: 'fixed', right: 24, bottom: 20, zIndex: 400, width: 38, height: 38, borderRadius: '50%', background: 'var(--bg-elevated)', border: '1px solid var(--teal)', color: 'var(--teal)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 8px 24px rgba(0,0,0,0.45)', fontSize: 14 }}
-        >
-          <i className="fas fa-chevron-up" />
-        </button>
-      ) : (
-      <div style={{ position: 'fixed', right: 24, bottom: 20, zIndex: 400, display: 'flex', alignItems: 'center', gap: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px', borderRadius: 999, background: 'var(--bg-elevated)', border: '1px solid var(--border-accent)', boxShadow: '0 8px 24px rgba(0,0,0,0.45)' }}>
-          <div style={{ width: 64, height: 6, borderRadius: 3, background: 'var(--bg-surface)', overflow: 'hidden' }}>
-            <div style={{ width: `${pct}%`, height: '100%', borderRadius: 3, background: 'var(--teal)', transition: 'width 0.3s ease' }} />
+        <div className="mobile-action-dock" role="region" aria-label="Form actions">
+          <div className="mobile-dock-progress-row">
+            <div className="mobile-dock-progress" aria-hidden="true">
+              <span style={{ width: `${pct}%` }} />
+            </div>
+            <span className="mobile-dock-progress-label">{filledFields}/{totalFields} · {pct}%</span>
           </div>
-          <span style={{ fontSize: 11, color: 'var(--text-faint)', fontFamily: 'var(--mono)', whiteSpace: 'nowrap' }}>
-            {filledFields}/{totalFields} · {pct}%
-          </span>
-          <button className="btn btn-ghost" style={{ fontSize: 12, padding: '6px 12px' }} onClick={handleClearForm} title="Clear form (draft is backed up)">
-            <i className="fas fa-trash-alt me-1" /> Clear
-          </button>
-          {!basicMode && (
-          <button className="btn btn-primary" style={{ fontSize: 12, padding: '6px 12px' }} onClick={handleSaveAndQueue} title="Save & Queue">
-            <i className={`fas ${editingDeployedReport ? 'fa-pen' : (isDeployTracked && !formConsent ? 'fa-copy' : 'fa-cloud-upload-alt')} me-1`} />
-            {editingDeployedReport ? 'Save Edit' : (isDeployTracked && !formConsent ? 'Save & Copy' : 'Save & Queue')}
-          </button>
-          )}
-          {(selectedForm?.firebaseKey || '') === 'autopsy' && !showAssignedAutopsies && !showCaseInfo && (
-          <button
-            onClick={() => { caseInfo ? setShowCaseInfo(true) : setShowAssignedAutopsies(true); }}
-            title={caseInfo ? 'View Case Info' : 'View Assignments'}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 8, background: 'transparent', border: '1px solid var(--teal)', color: 'var(--teal)', fontSize: 12, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>
-            <i className="fas fa-book" style={{ fontSize: 12 }} />
-            {caseInfo ? 'View Case Info' : 'View Assignments'}
-          </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setFabCollapsed(true)}
-            title="Hide form actions"
-            aria-label="Hide form actions"
-            className="btn btn-ghost"
-            style={{ fontSize: 12, padding: '6px 9px' }}
-          >
-            <i className="fas fa-chevron-down" />
-          </button>
+          <div className="mobile-dock-actions">
+            {debugDeployedReport ? (
+              <>
+                <button type="button" className="btn btn-ghost mobile-dock-secondary" onClick={() => setDebugDeployedReport(null)} title="Cancel debug report">
+                  <i className="fas fa-times me-1" /> Cancel
+                </button>
+                <button type="button" className="btn btn-ghost mobile-dock-secondary" onClick={() => openMobilePanel('preview')} title="Preview BBCode">
+                  <i className="fas fa-code me-1" /> Preview
+                </button>
+                <button
+                  type="button"
+                  className="btn mobile-dock-primary mobile-dock-debug"
+                  onClick={handleDebugDeploy}
+                  disabled={debugDeploying}
+                  title={`Deploy debug report edit for ${debugDeployedReport.author} — ${debugDeployedReport.label}`}
+                >
+                  <i className={`fas ${debugDeploying ? 'fa-spinner fa-spin' : 'fa-bug'} me-1`} />
+                  {debugDeploying ? 'Deploying…' : 'Deploy Debug Report'}
+                </button>
+              </>
+            ) : (
+              <>
+                <button type="button" className="btn btn-ghost mobile-dock-secondary" onClick={handleClearForm} title="Clear form (draft is backed up)">
+                  <i className="fas fa-trash-alt me-1" /> Clear
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${basicMode ? 'btn-primary mobile-dock-primary' : 'btn-ghost mobile-dock-secondary'}`}
+                  onClick={() => openMobilePanel('preview')}
+                  title="Preview and BBCode"
+                >
+                  <i className="fas fa-code me-1" /> Preview
+                </button>
+                {!basicMode && (selectedForm?.firebaseKey || '') === 'autopsy' && !showAssignedAutopsies && !showCaseInfo && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost mobile-dock-icon"
+                    onClick={() => { caseInfo ? setShowCaseInfo(true) : setShowAssignedAutopsies(true); }}
+                    title={caseInfo ? 'View Case Info' : 'View Assignments'}
+                    aria-label={caseInfo ? 'View Case Info' : 'View Assignments'}
+                  >
+                    <i className="fas fa-book" />
+                  </button>
+                )}
+                {!basicMode && (
+                  <button type="button" className="btn btn-primary mobile-dock-primary" onClick={handleSaveAndQueue} title="Save & Queue">
+                    <i className={`fas ${editingDeployedReport ? 'fa-pen' : (isDeployTracked && !formConsent ? 'fa-copy' : 'fa-cloud-upload-alt')} me-1`} />
+                    {editingDeployedReport ? 'Save Edit' : (isDeployTracked && !formConsent ? 'Save & Copy' : 'Save & Queue')}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         </div>
-      </div>
-      )
       )}
       {showCaseInfo && caseInfo && (() => {
         const w = caseInfo.entry || {};
@@ -2567,20 +2824,6 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
         mapTargetField={mapTargetField}
         setIsUploadingMapImage={setIsUploadingMapImage}
         selectedForm={selectedForm}
-      />
-
-      {/* ─── Business Card Modal ─── */}
-      <BusinessCardModal
-        show={showBusinessCard}
-        onHide={() => setShowBusinessCard(false)}
-        showNotification={showNotification}
-        handleImageUpload={handleImageUpload}
-        commitInfo={{ sha: '' }}
-        defaultName={characterName || ''}
-        defaultRank={cleanRankText(factionData?.rank) || ''}
-        swappableCharacters={swappableCharacters || []}
-        onSwapCharacter={(c) => swapCharacter(c)}
-        canSwapCharacters={canSwapCharacters}
       />
 
       {/* ─── LSPD Portal Guide (one-time staff tutorial) ─── */}

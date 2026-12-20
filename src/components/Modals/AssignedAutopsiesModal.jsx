@@ -328,7 +328,7 @@ const AssignedAutopsiesModal = ({ show, onClose, onLoadCase, factionsData, loadM
 
     return (
         <div className="modal-overlay open" onClick={onClose} style={{ display: 'flex' }}>
-            <div className="modal-box" onClick={e => e.stopPropagation()} style={{ maxWidth: 600 }}>
+            <div className="modal-box assigned-autopsies-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 600 }}>
                 <div className="modal-head">
                     <h3><i className="fas fa-microscope" style={{ color: 'var(--teal)' }} /> Assigned Autopsies</h3>
                     <button className="modal-close" onClick={onClose} aria-label="Close">✕</button>

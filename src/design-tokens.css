@@ -116,18 +116,4 @@
   --admin-success:        #238636;
   --admin-danger:         #da3633;
   --admin-warning:        #d29922;
-
-  /* BusinessCard.css aliases */
-  --primary-color:           var(--accent-primary);
-  --primary-hover-color:     var(--accent-primary-hover);
-  --background-color:        var(--bg-surface);
-  --secondary-background-color: var(--bg-elevated);
-  --text-color:              var(--text-primary);
-  --border-color:            var(--border-default);
-  --placeholder-color:       var(--text-muted);
-  --error-color:             var(--color-danger);
-  --success-color:           var(--color-success);
-  --modal-border-radius:     var(--border-radius-lg);
-  --input-border-radius:     var(--border-radius-sm);
-  --button-border-radius:    var(--border-radius-sm);
 }

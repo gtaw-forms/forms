@@ -4,6 +4,7 @@ import * as webHoliday from '../src/utils/holidayMode.js';
 import { buildSinglePanelV2Payload } from '../discord-bot/services/singlePanelV2.js';
 import { buildMassPanelV2Payload } from '../discord-bot/services/massPanelV2.js';
 import { rowTiming } from '../discord-bot/services/outstandingAutopsies.js';
+import { buildHolidayAnnouncementPayload } from '../discord-bot/services/holidayAnnouncement.js';
 
 const START = Date.UTC(2026, 11, 20, 0, 1, 0);   // 20 Dec 2026 00:01 UTC
 const END = Date.UTC(2027, 0, 1, 17, 0, 0);      // 1 Jan 2027 17:00 UTC
@@ -90,5 +91,17 @@ describe('holiday deadline integration', () => {
         const single = buildSinglePanelV2Payload('p1', { me: 'Alyson Frost', caseNumber: '42' }, { discordId: '123456' });
         expect(JSON.stringify(single.components)).toContain('<@123456>');
         expect(JSON.stringify(single.components)).not.toContain(botHoliday.HOLIDAY_PING_LINE);
+    });
+});
+
+describe('holiday activation announcement', () => {
+    it('builds the #autopsies message with end-date countdown and no mentions', () => {
+        const payload = buildHolidayAnnouncementPayload();
+        expect(payload.content).toContain('Greetings Medical Examiners');
+        expect(payload.content).toContain('HOLIDAY MODE');
+        expect(payload.content).toContain('1 January 2027, 5:00 PM UTC');
+        expect(payload.content).toContain(`<t:${botHoliday.HOLIDAY_END_UNIX}:R>`);
+        expect(payload.content).toContain('Alyson & Jade');
+        expect(payload.allowedMentions).toEqual({ parse: [] });
     });
 });

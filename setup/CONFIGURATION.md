@@ -21,7 +21,7 @@ Read by Vite at build time (prefix `VITE_`).
 | `VITE_SENTRY_AUTH_TOKEN` | optional | Sentry source-map upload token |
 | `VITE_ROLLBAR_ACCESS_TOKEN` | optional | Rollbar token (legacy) |
 | `SENTRY_AUTH_TOKEN` | optional | Sentry CLI token |
-| `VITE_DEV_WEBHOOK` | optional | Dev-only Discord webhook used by a few dev paths (business card, form-save logging) |
+| `VITE_DEV_WEBHOOK` | optional | Dev-only Discord webhook used by a few dev paths (form-save logging) |
 
 > There is no committed `.env.example` for the web app — create `.env` yourself.
 

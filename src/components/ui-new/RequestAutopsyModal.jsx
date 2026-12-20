@@ -284,7 +284,7 @@ const RequestAutopsyModal = ({ show, onClose, record, showNotification, characte
     // header and sticky action footer; only the field area scrolls.
     return (
         <div style={{ position: 'fixed', inset: 0, zIndex: 10001, background: 'var(--bg-elevated)', display: 'flex', flexDirection: 'column' }} onClick={onClose}>
-            <div style={{ width: '100%', height: '100dvh', maxHeight: '100dvh', display: 'flex', flexDirection: 'column', background: 'var(--bg-elevated)' }} onClick={e => e.stopPropagation()}>
+            <div className="autopsy-request-sheet" style={{ width: '100%', height: '100dvh', maxHeight: '100dvh', display: 'flex', flexDirection: 'column', background: 'var(--bg-elevated)' }} onClick={e => e.stopPropagation()}>
                 <div style={{ padding: '14px 20px 10px', borderBottom: '1px solid var(--border)', background: 'var(--bg-elevated)', flexShrink: 0 }}>
                 <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 4 }}>
                     <i className="fas fa-microscope" style={{ marginRight: 6, color: 'var(--teal)' }} />Request Autopsy

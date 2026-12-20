@@ -588,46 +588,7 @@ input[type="checkbox"]:checked::after {
     }
 }
 
-.business-card-content {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-}
-
-.business-card-image-container {
-    position: relative;
-}
-
-.business-card-image-container img {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-}
-
-.draggable {
-    cursor: grab;
-}
-
-
-.image-link-container {
-    margin-bottom: 10px;
-    text-align: center;
-}
-
-.image-link-container p {
-    font-size: 16px;
-}
-
-.image-link-container a {
-    color: #007bff;
-    text-decoration: none;
-}
-
-.image-link-container a:hover {
-    text-decoration: underline;
-}
-
-/* Modal content for business card */
+/* Modal scrollbars */
 .position-info-modal-content::-webkit-scrollbar {
     width: 10px; /* Width of the scrollbar */
 }
@@ -855,5 +816,100 @@ input[type="checkbox"]:checked::after {
     text-transform: uppercase !important;
     font-size: 0.75rem !important;
     margin-bottom: 4px !important;
+}
+
+/* --------------------------------------------------------------------------
+   Mobile shell root + compact holiday banner (2026-12-19)
+   The app-root owns the viewport so the holiday notice and the app shell can
+   share 100dvh instead of the banner pushing a 100vh shell below the fold.
+   -------------------------------------------------------------------------- */
+.app-root {
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+}
+.app-root > .app {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+.holiday-details-btn {
+    display: none;
+}
+
+@media (max-width: 900px) {
+    .app-root {
+        height: 100vh;
+        height: 100dvh;
+        min-height: 0;
+        overflow: hidden;
+        padding-top: env(safe-area-inset-top, 0px);
+    }
+    .app-root > .app {
+        height: auto;
+        min-height: 0;
+        overflow: hidden;
+    }
+}
+
+@media (max-width: 640px) {
+    .holiday-banner {
+        justify-content: flex-start !important;
+        align-items: center;
+        gap: 6px !important;
+        padding: 4px 10px !important;
+        min-height: 48px;
+        font-size: 11.5px !important;
+        line-height: 1.35 !important;
+        text-align: left !important;
+        padding-left: calc(10px + env(safe-area-inset-left, 0px)) !important;
+        padding-right: calc(10px + env(safe-area-inset-right, 0px)) !important;
+    }
+    .holiday-banner .holiday-flake {
+        display: none;
+    }
+    .holiday-banner-text {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: block;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .holiday-banner.expanded {
+        flex-wrap: wrap;
+        align-items: flex-start;
+    }
+    .holiday-banner.expanded .holiday-banner-text {
+        white-space: normal;
+        flex-basis: 100%;
+        order: 2;
+    }
+    .holiday-banner-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        min-height: 44px;
+        min-width: 44px;
+        margin: 0 !important;
+        padding: 4px 10px;
+        border-radius: 6px;
+        cursor: pointer;
+        font-family: Arial, sans-serif;
+        font-size: 11.5px;
+        font-weight: 600;
+        line-height: 1.2;
+        background: transparent;
+        color: #fdf6e3;
+        border: 1px solid rgba(253, 246, 227, 0.5);
+    }
+    .holiday-banner.expanded .holiday-banner-text {
+        order: 3;
+    }
+    .holiday-banner.expanded .holiday-banner-btn {
+        order: 1;
+    }
 }
 

@@ -152,6 +152,8 @@ describe('lspdPortalForms — rank-prefix strip', () => {
     expect(stripRankPrefix('Sgt. Ethan Walker')).toBe('Ethan Walker');
     expect(stripRankPrefix('Lt. Jane Doe')).toBe('Jane Doe');
     expect(stripRankPrefix('Detective II Ethan Walker')).toBe('Ethan Walker');
+    expect(stripRankPrefix('Detective Trainee Ethan Walker')).toBe('Ethan Walker');
+    expect(stripRankPrefix('Police Officer III Ethan Walker')).toBe('Ethan Walker');
     expect(stripRankPrefix('OFFICER ETHAN WALKER')).toBe('ETHAN WALKER');
   });
 

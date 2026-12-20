@@ -242,14 +242,14 @@ const SavedReportsModal = ({
 
     return (
         <div className="modal-overlay open" onClick={onHide} style={{ display: 'flex', zIndex: 1050 }}>
-            <div className="modal-box" onClick={e => e.stopPropagation()} style={{ maxWidth: 900 }}>
+            <div className="modal-box saved-reports-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 900 }}>
                 <div className="modal-head">
                     <h3><i className="fas fa-save" style={{ color: '#33D6C0' }} /> Saved Reports</h3>
                     <button className="modal-close" onClick={onHide} aria-label="Close">✕</button>
                 </div>
                 <div className="modal-body">
             <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+                <div className="modal-filter-grid" style={{ gap: '20px' }}>
                     <Form.Group>
                         <Form.Label style={{ color: '#8b949e', fontWeight: '600' }}>Search Reports</Form.Label>
                         <Form.Control 
@@ -274,7 +274,7 @@ const SavedReportsModal = ({
                 </div>
 
                 <div style={{ backgroundColor: '#161b22', padding: '15px', borderRadius: '8px', border: '1px solid #30363d' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '15px' }}>
+                    <div className="saved-filter-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '15px' }}>
                         <div style={{ flex: 1 }}>
                             <Form.Label style={{ color: '#8b949e', fontWeight: '600', marginBottom: '10px', display: 'block' }}>
                                 📋 Filter by Form Type
@@ -288,7 +288,7 @@ const SavedReportsModal = ({
                                 styles={reactSelectStyles}
                             />
                         </div>
-                        <div style={{ display: 'flex', gap: '8px', paddingTop: '24px' }}>
+                        <div className="saved-filter-actions" style={{ display: 'flex', gap: '8px', paddingTop: '24px' }}>
                             <Button 
                                 variant="primary" 
                                 size="sm"

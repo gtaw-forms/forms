@@ -1306,7 +1306,7 @@ const OfficerSearch = ({ field, value, onChange, allValues, onFieldChange = () =
           Requested
         </label>
       )}
-      <div style={{ display: 'flex', gap: 8 }}>
+      <div className="officer-search-row" style={{ display: 'flex', gap: 8 }}>
         <div style={{ position: 'relative', flex: 1 }}>
           <input type="text" value={reqOn ? rawValue : ''}
             onFocus={notifyManualEntry}
@@ -1392,7 +1392,7 @@ const MultiOfficerRecipients = ({ field, value, onChange, allValues, onFieldChan
         Same report goes to each officer as a personalized copy — up to {MAX_EXTRA_RECIPIENTS} extra ({MAX_EXTRA_RECIPIENTS + 1} total with the requesting officer above).
       </div>
       {rows.map((row, idx) => (
-        <div key={idx} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginBottom: 8 }}>
+        <div key={idx} className="multi-officer-row" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginBottom: 8 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <OfficerSearch
               field={{ ...field, label: `Officer ${idx + 2}` }}

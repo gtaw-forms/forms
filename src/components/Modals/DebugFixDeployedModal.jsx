@@ -112,7 +112,7 @@ const DebugFixDeployedModal = ({
 
     return (
         <div className="modal-overlay open" onClick={onHide} style={{ display: 'flex', zIndex: 1060 }}>
-            <div className="modal-box" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 920 }}>
+            <div className="modal-box debug-fix-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 920 }}>
                 <div className="modal-head">
                     <h3><i className="fas fa-bug" style={{ color: 'var(--warning, #f0b429)' }} /> DEBUG - Fix Broken Deploys</h3>
                     <button className="modal-close" onClick={onHide} aria-label="Close">✕</button>
@@ -122,7 +122,7 @@ const DebugFixDeployedModal = ({
                         Load any report (including <strong>autopsy</strong> reports from any employee) into its form,
                         fix the fields, then use <strong>DEPLOY DEBUG REPORT</strong> to edit the existing forum BBCode in place.
                     </p>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 14 }}>
+                    <div className="modal-filter-grid" style={{ gap: 16, marginBottom: 14 }}>
                         <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 11.5, color: 'var(--text-muted)' }}>
                             Employee / Author
                             <select

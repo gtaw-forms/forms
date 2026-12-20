@@ -330,7 +330,7 @@ Add to `MORGUE_API_KEYS` in `.env`, then `pm2 restart morgue-api`.
 - Secrets (`.env`, `firebase-admin-key.json`, `*credentials.md`) are never committed or read aloud.
 - **NEVER commit Discord webhook URLs — no exceptions.** A webhook URL (`discord.com/api/webhooks/<id>/<token>`) IS the secret: anyone holding it can post as the webhook and (via DELETE) destroy it. No webhook URL in tracked source, comments, tests, fixtures, docs, or plan files — not as a "default", "fallback", "example", or "placeholder" (even a fake-looking one trains the pattern). Webhook destinations come ONLY from environment (`process.env.*_WEBHOOK_URL`, gitignored `.env` on the VPS) or the `PHMC_CONFIG` secret / `webhooks/<id>` RTDB node at runtime. Code with no configured URL must fail closed (skip + warn), never fall back to a literal. The pre-commit hook (`.githooks/pre-commit`, enabled via `git config core.hooksPath .githooks`) blocks any staged `discord.com/api/webhooks` literal.
 
-## Observability (Sentry only)
+## Observability (Sentry + client-error archive)
 
 Sentry is web-app only, initialized in `src/index.jsx`. It never breaks the
 app — all init paths are non-fatal no-ops when unconfigured. The per-error
@@ -339,6 +339,18 @@ preserve structured log args (no `[object Object]`). Console interceptor
 forwards to Discord when Sentry is blocked. (LaunchDarkly Observability was
 removed 2026-12-01: noisy CORS failures to events.launchdarkly.com, low
 value — Sentry + Discord webhooks cover errors.)
+
+**Client-error archive (`error-log.jsonl`):** the same GEH events that page
+Discord are archived VPS-local at `/opt/phmc-bot/discord-bot/error-log.jsonl`
+(root-only, never served, 25 MB rotation to `.1`) via `POST /api/error-log`
+(API-key authed, rate-limited — see `morgue-api.js`). Daily triage groups by
+message: `jq -s -r 'group_by(.message) | map([length, .[0].message])
+| sort_by(-.[0]) | .[] | "\(.[0])\t\(.[1])"' error-log.jsonl`.
+To file an internal bug so triage picks it up: write one JSON line locally
+(`{ts,message,stack,userIdentity{username,characterName,characterId,faction},
+context,url,formType,build,userAgent}` — prefix actionable reports with
+`[BUG-REPORT]`), `scp` to `/tmp/` on the VPS, then `cat >> error-log.jsonl`
+over SSH. No secrets in the entry, ever.
 
 ## Staging Mode (forms_staging)
 

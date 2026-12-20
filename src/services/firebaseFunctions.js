@@ -31,6 +31,7 @@ export const triggerCheckOwnCharacters = (data) => triggerFunction('checkOwnChar
 export const triggerFinalizeCharacterSelection = (data) => triggerFunction('finalizeCharacterSelection', data);
 export const triggerFetchExternalUrl = (data) => triggerFunction('fetchExternalUrl', data);
 export const triggerRefreshGtawUser = (data) => triggerFunction('refreshGtawUser', data);
+export const triggerLogClientError = (data) => triggerFunction('logClientError', data);
 export const triggerWebhookProxy = (webhookType, payload, webhookId = null) => {
     console.log(`[Webhook] Dispatching '${webhookType}'${webhookId ? ` (ID: ${webhookId})` : ''}...`);
     // Trace ID joins this breadcrumb to the function's server logs
