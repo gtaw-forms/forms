@@ -13,6 +13,11 @@ import { downloadMorgueRecordCard, uploadMorgueRecordCard } from '../../utils/mo
 import { MORGUE_WINDOW_DAYS } from '../../utils/morgue';
 
 const PAGE_SIZE = 50;
+// Temporary Christmas morgue-records service notice (Dec 2026): shown at the
+// top of the Morgue Records page through the end of the 27th, dismissible per
+// browser (localStorage). Remove once the records service has resumed.
+const MORGUE_HOLIDAY_NOTICE_END = new Date(2026, 11, 28, 0, 0, 0).getTime();
+const MORGUE_HOLIDAY_NOTICE_KEY = 'morgue-holiday-notice-dismissed';
 // Archive search page cap: full-history `q` matches can be large; the first
 // page plus the total is enough to confirm a match before refining.
 const ARCHIVE_PAGE_LIMIT = 500;
@@ -66,6 +71,16 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
   // Morgue audit telemetry retired 2026-10-08 (hourly rollup removed).
   // Former audit helpers (logMorgueAction/requestMorgueUpdate) deleted with it.
 
+
+  // ── Temporary holiday service notice (dismissible) ──
+  const [holidayNoticeDismissed, setHolidayNoticeDismissed] = useState(() => {
+    try { return localStorage.getItem(MORGUE_HOLIDAY_NOTICE_KEY) === '1'; } catch { return false; }
+  });
+  const showHolidayNotice = !holidayNoticeDismissed && Date.now() < MORGUE_HOLIDAY_NOTICE_END;
+  const dismissHolidayNotice = () => {
+    try { localStorage.setItem(MORGUE_HOLIDAY_NOTICE_KEY, '1'); } catch { /* dismiss is best-effort */ }
+    setHolidayNoticeDismissed(true);
+  };
 
   // ── Morgue Admin Banner ──
   const [morgueBanner, setMorgueBanner] = useState(null);
@@ -292,6 +307,32 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
       )}
 
       {canAccess && (<>
+      {showHolidayNotice && (
+        <div role="note" aria-label="Christmas morgue records notice" style={{
+          padding: '10px 16px', margin: '8px 22px 0', borderRadius: 8,
+          background: 'var(--amber-dim)', border: '1px solid var(--amber)',
+          color: 'var(--amber)', fontSize: 12.5, display: 'flex', gap: 8,
+          alignItems: 'flex-start',
+        }}>
+          <i className="fas fa-exclamation-triangle" style={{ marginTop: 1 }} />
+          <span style={{ flex: 1 }}>
+            Due to the Christmas holidays, the morgue records will not be updated. If you require urgent records, please ask Alyson Frost (<strong>fr0stydev</strong> on Discord). We aim to resume this service on the 27th of December, possibly sooner.
+          </span>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={dismissHolidayNotice}
+            aria-label="Dismiss Christmas morgue records notice"
+            title="Dismiss"
+            style={{
+              fontSize: 11, padding: '3px 10px', whiteSpace: 'nowrap', flexShrink: 0,
+              color: 'var(--amber)', borderColor: 'var(--amber)',
+            }}
+          >
+            <i className="fas fa-xmark me-1" />Dismiss
+          </button>
+        </div>
+      )}
       {morgueBanner && (
         <div style={{
           padding: '10px 16px', margin: '8px 22px 0', borderRadius: 8,
