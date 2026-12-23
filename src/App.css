@@ -911,5 +911,10 @@ input[type="checkbox"]:checked::after {
     .holiday-banner.expanded .holiday-banner-btn {
         order: 1;
     }
+
+    /* The Morgue Records page has its own Christmas service notice on phones — don't stack both banners. */
+    .app-root:has(.morgue-root) .holiday-banner {
+        display: none !important;
+    }
 }
 

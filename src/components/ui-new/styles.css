@@ -1084,3 +1084,187 @@
     overflow:auto; white-space:pre-wrap;
   }
   .preview-dialog-modal .modal-foot .btn{ min-height:34px; font-size:12px; padding:7px 14px; margin:0; }
+
+  /* ==========================================================================
+     MORGUE RECORDS — mobile layout pass (2026-12-23)
+     Phones (<=640px): compact notice/header, stacked cards, selection mode,
+     Load more pager. Desktop keeps the original layout.
+     ========================================================================== */
+  .morgue-notice-short,
+  .morgue-notice-details,
+  .morgue-scan-mobile,
+  .morgue-mobile-status,
+  .morgue-load-more{ display:none; }
+  .morgue-select-toggle{ display:none !important; }
+
+  .morgue-search-wrap{ flex:1 1 220px; min-width:200px; display:flex; position:relative; }
+  .morgue-search-wrap input[type="text"]{
+    width:100%; flex:1 1 auto; min-width:0; margin:0; padding-right:36px;
+  }
+  .morgue-search-clear{
+    position:absolute; right:4px; top:50%; transform:translateY(-50%);
+    width:30px; height:30px; padding:0; margin:0; border:0; border-radius:6px;
+    background:transparent; color:var(--text-muted); display:inline-flex;
+    align-items:center; justify-content:center; cursor:pointer; font-size:12px;
+  }
+  .morgue-search-clear:hover{ color:var(--text); background:var(--bg-surface-hover); }
+
+  @media (max-width: 640px){
+    /* Whole page scrolls so the notice + filters scroll away with the list. */
+    .morgue-root{
+      overflow-y:auto !important; -webkit-overflow-scrolling:touch; min-height:0;
+    }
+    .morgue-list{
+      flex:0 0 auto !important; overflow:visible !important;
+      padding:10px 10px calc(22px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+    .morgue-root.morgue-has-selection .morgue-list{
+      padding-bottom:calc(86px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+    .morgue-desktop-footer{ display:none !important; }
+
+    /* Compact Christmas notice + admin banner */
+    .morgue-notice,
+    .morgue-admin-banner{
+      margin:8px 10px 0 !important; padding:8px 10px !important;
+      font-size:11.5px !important; line-height:1.4; gap:7px !important;
+    }
+    .morgue-notice-long{ display:none; }
+    .morgue-notice-short{ display:inline; }
+    .morgue-notice.expanded .morgue-notice-long{ display:inline; }
+    .morgue-notice.expanded .morgue-notice-short{ display:none; }
+    .morgue-notice-details{
+      display:inline; margin:0; padding:0 2px; border:0; background:transparent;
+      color:inherit; font:inherit; text-decoration:underline; cursor:pointer;
+    }
+    .morgue-notice-dismiss{
+      width:38px !important; height:38px !important; min-width:38px !important;
+      min-height:38px !important; padding:0 !important; margin:-2px -3px 0 0 !important;
+      display:inline-flex !important; align-items:center; justify-content:center;
+      border-radius:8px;
+    }
+    .morgue-notice-dismiss .morgue-notice-dismiss-label{ display:none; }
+    .morgue-notice-dismiss i{ margin:0 !important; }
+
+    /* Header: no duplicate title; search + chip row only */
+    .morgue-header{ padding:8px 10px 6px !important; }
+    .morgue-header-row{ display:none !important; }
+    .morgue-search-wrap{ grid-column:1 / -1; min-width:0; width:100%; }
+    .morgue-search-wrap input[type="text"]{
+      font-size:16px !important; min-height:44px; margin:0 !important;
+    }
+    .morgue-search-clear{ width:38px; height:38px; font-size:14px; right:2px; }
+    .lookup-bar{
+      display:grid !important; grid-template-columns:repeat(3, minmax(0, 1fr));
+      gap:8px !important; align-items:center; margin-bottom:6px !important;
+    }
+    .lookup-bar > .btn{
+      width:100%; min-width:0; min-height:38px; padding:6px 8px !important;
+      margin:0 !important; border-radius:10px !important; font-size:11.5px !important;
+      white-space:nowrap; display:inline-flex; align-items:center; justify-content:center;
+      gap:3px;
+    }
+    .lookup-bar > .btn i{ margin:0 !important; font-size:11px; }
+    .lookup-bar .morgue-archive-btn{ grid-column:1 / -1; }
+    .lookup-bar .morgue-archive-idle{ display:none !important; }
+    .lookup-bar .morgue-select-toggle{ display:inline-flex !important; }
+    .morgue-ck-btn.is-active{
+      border-color:var(--amber) !important; color:var(--amber) !important;
+      background:var(--amber-dim) !important;
+    }
+    .morgue-select-toggle.is-active{
+      border-color:var(--teal) !important; color:var(--teal) !important;
+      background:var(--teal-dim) !important;
+    }
+    .morgue-archive-bar{
+      margin-bottom:6px !important; padding:7px 9px !important;
+      font-size:11.5px !important; flex-wrap:wrap; gap:6px !important;
+    }
+    .morgue-archive-bar .btn{ margin:0 !important; min-height:36px; }
+
+    /* Compact status row replaces the desktop header/footer duplicates */
+    .morgue-mobile-status{ display:flex; align-items:center; gap:4px; margin-top:8px; min-width:0; }
+    .morgue-mobile-count{
+      flex:1; min-width:0; font-family:var(--mono); font-size:10px;
+      color:var(--text-faint); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+    }
+    .morgue-mobile-updated{
+      display:inline-flex; align-items:center; gap:4px; padding:3px 7px;
+      border:1px solid; border-radius:20px; font-size:9.5px; font-family:var(--mono);
+      white-space:nowrap;
+    }
+    .morgue-mobile-updated::before{
+      content:''; width:6px; height:6px; border-radius:50%; background:currentColor; flex-shrink:0;
+    }
+    .morgue-status-btn{
+      width:36px; height:36px; min-width:36px; min-height:36px; padding:0; margin:0;
+      border:1px solid var(--border-accent); border-radius:8px; background:transparent;
+      color:var(--text-muted); display:inline-flex; align-items:center; justify-content:center;
+      font-size:12px; flex-shrink:0;
+    }
+    .morgue-status-btn:disabled{ opacity:.45; cursor:default; }
+    .morgue-status-btn.is-overdue{ color:var(--amber); border-color:rgba(232,163,61,.6); }
+
+    /* Selection hint only appears in Select mode */
+    .morgue-scan-summary{ display:none !important; }
+    .morgue-selecting .morgue-scan-summary{
+      display:flex !important; margin-top:8px; align-items:center; gap:8px;
+    }
+    .morgue-scan-desktop{ display:none; }
+    .morgue-scan-mobile{ display:inline; }
+    .morgue-scan-summary input[type="checkbox"]{ width:22px; height:22px; margin:0; flex-shrink:0; }
+
+    /* Stacked record cards */
+    .morgue-card{
+      position:relative; flex-direction:column !important; align-items:stretch !important;
+      gap:0 !important; padding:11px 12px 10px !important;
+    }
+    .morgue-selecting .morgue-card{ padding-left:46px !important; }
+    .morgue-row-check{ display:none; }
+    .morgue-selecting .morgue-card .morgue-row-check{
+      display:block; position:absolute; left:12px; top:14px; width:24px !important; height:24px !important;
+      margin:0; accent-color:var(--teal);
+    }
+    .morgue-card-main{ width:100%; }
+    .morgue-card-main > div:first-child{ gap:6px 7px !important; }
+    .morgue-card-main > div:first-child > span:nth-child(2){
+      font-size:15px !important; line-height:1.25; overflow-wrap:anywhere;
+    }
+    .morgue-card-meta{
+      white-space:normal !important; overflow:visible !important; text-overflow:clip !important;
+      line-height:1.45 !important; margin-top:4px !important; overflow-wrap:anywhere;
+    }
+    .morgue-card-actions{ width:100%; margin-top:10px; gap:8px !important; }
+    .morgue-card-actions .btn-view{
+      flex:1 1 0; min-width:0; min-height:42px; padding:8px 8px; border-radius:8px;
+      display:inline-flex; align-items:center; justify-content:center; gap:4px; font-size:12px;
+    }
+    .morgue-card-actions .morgue-view-btn{
+      border-color:var(--border-accent) !important; color:var(--text-muted) !important;
+    }
+    .morgue-card-actions .morgue-autopsy-btn{
+      border-color:var(--teal) !important; color:var(--teal) !important;
+      background:var(--teal-dim);
+    }
+    .morgue-list .no-results{ padding:2rem 1rem !important; }
+
+    /* Fixed batch bar in Select mode */
+    .batch-tools{
+      display:flex; position:fixed !important; left:10px; right:10px;
+      bottom:calc(10px + env(safe-area-inset-bottom, 0px)); z-index:75;
+      align-items:center; justify-content:space-between; gap:8px; padding:8px 10px;
+      background:var(--bg-elevated); border:1px solid var(--border-accent);
+      border-radius:12px; box-shadow:0 -10px 30px rgba(0,0,0,.45); flex-shrink:1;
+    }
+    .batch-tools .batch-count{ font-size:10.5px; padding:4px 8px; }
+    .batch-tools .btn{
+      min-height:40px; min-width:0; padding:6px 9px !important; margin:0 !important;
+      font-size:11.5px; white-space:nowrap;
+    }
+
+    .morgue-load-more{
+      display:flex; width:100%; min-height:44px; align-items:center; justify-content:center;
+      margin:2px 0 0; font-size:12px;
+    }
+    .morgue-load-more-count{ opacity:.7; font-family:var(--mono); font-size:10.5px; }
+  }

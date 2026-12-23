@@ -24,6 +24,28 @@ const ARCHIVE_PAGE_LIMIT = 500;
 
 const IS_LOCALHOST = window.location.hostname === 'localhost';
 
+// Phones get the stacked-card / Load-more layout; desktop keeps the table-like
+// rows and numbered pager.
+const PHONE_QUERY = '(max-width: 640px)';
+const useIsPhone = () => {
+  const [matches, setMatches] = useState(() => {
+    try { return typeof window !== 'undefined' && window.matchMedia(PHONE_QUERY).matches; } catch { return false; }
+  });
+  useEffect(() => {
+    let mql;
+    try { mql = window.matchMedia(PHONE_QUERY); } catch { return undefined; }
+    const onChange = () => setMatches(mql.matches);
+    onChange();
+    if (mql.addEventListener) mql.addEventListener('change', onChange);
+    else if (mql.addListener) mql.addListener(onChange);
+    return () => {
+      if (mql.removeEventListener) mql.removeEventListener('change', onChange);
+      else if (mql.removeListener) mql.removeListener(onChange);
+    };
+  }, []);
+  return matches;
+};
+
 // Mirrors functions/index.js MORGUE_UPDATE_COOLDOWN_MS (one ping per window).
 const REQUEST_COOLDOWN_MS = 2 * 60 * 60 * 1000;
 
@@ -45,6 +67,10 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
   const [search, setSearch] = useState('');
   const [ckOnly, setCkOnly] = useState(false);
   const [searchingArchive, setSearchingArchive] = useState(false);
+  const isPhone = useIsPhone();
+  const [mobileLimit, setMobileLimit] = useState(PAGE_SIZE);
+  const [selectMode, setSelectMode] = useState(false);
+  const [noticeExpanded, setNoticeExpanded] = useState(false);
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [requestingAutopsy, setRequestingAutopsy] = useState(null);
@@ -183,6 +209,7 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
     if (!q || searchingArchive || !loadRecords) return;
     setSearchingArchive(true);
     setPage(1);
+    setMobileLimit(PAGE_SIZE);
     try {
       await loadRecords({ q, limit: ARCHIVE_PAGE_LIMIT });
     } finally {
@@ -192,13 +219,14 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
   const clearArchiveSearch = () => {
     setSearch('');
     setPage(1);
+    setMobileLimit(PAGE_SIZE);
     if (loadRecords) loadRecords({ days: MORGUE_WINDOW_DAYS });
   };
   const isArchive = morgueScope?.type === 'archive';
   const archiveTotal = typeof morgueScope?.total === 'number' ? morgueScope.total : null;
 
   // Reset to page 1 when search/filter changes
-  useEffect(() => { setPage(1); }, [search, ckOnly]);
+  useEffect(() => { setPage(1); setMobileLimit(PAGE_SIZE); }, [search, ckOnly]);
 
   const ckCount = useMemo(() => records.filter(recordContainsCK).length, [records]);
 
@@ -215,6 +243,9 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
   const paginated = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  // Phones render a single growing slice with a "Load more" button instead of
+  // numbered pages (the desktop pager stays untouched).
+  const pageItems = isPhone ? filtered.slice(0, mobileLimit) : paginated;
 
   // ── Batch (mass) autopsy selection ──
   // Selection is keyed by record and survives paging/filtering; the "select
@@ -229,14 +260,14 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
     [records, selectedKeys],
   );
   const selectedCount = selectedRecords.length;
-  const pageSelectedCount = paginated.filter(r => selectedKeys.has(recordKey(r))).length;
-  const allPageSelected = paginated.length > 0 && pageSelectedCount === paginated.length;
+  const pageSelectedCount = pageItems.filter(r => selectedKeys.has(recordKey(r))).length;
+  const allPageSelected = pageItems.length > 0 && pageSelectedCount === pageItems.length;
 
   useEffect(() => {
     if (selectAllRef.current) {
-      selectAllRef.current.indeterminate = pageSelectedCount > 0 && pageSelectedCount < paginated.length;
+      selectAllRef.current.indeterminate = pageSelectedCount > 0 && pageSelectedCount < pageItems.length;
     }
-  }, [pageSelectedCount, paginated.length]);
+  }, [pageSelectedCount, pageItems.length]);
 
   // Drop keys whose record disappeared after a reload so the batch modal can
   // never submit a body that is no longer in the morgue list.
@@ -257,9 +288,9 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
     setSelectedKeys(prev => {
       const next = new Set(prev);
       const anchor = lastClickedIndexRef.current;
-      if (shift && anchor >= 0 && anchor < paginated.length && anchor !== index) {
+      if (shift && anchor >= 0 && anchor < pageItems.length && anchor !== index) {
         const [a, b] = anchor < index ? [anchor, index] : [index, anchor];
-        for (let i = a; i <= b; i++) next.add(recordKey(paginated[i]));
+        for (let i = a; i <= b; i++) next.add(recordKey(pageItems[i]));
       } else if (next.has(key)) {
         next.delete(key);
       } else {
@@ -272,19 +303,37 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
   const toggleSelectAllPage = () => {
     setSelectedKeys(prev => {
       const next = new Set(prev);
-      if (allPageSelected) paginated.forEach(r => next.delete(recordKey(r)));
-      else paginated.forEach(r => next.add(recordKey(r)));
+      if (allPageSelected) pageItems.forEach(r => next.delete(recordKey(r)));
+      else pageItems.forEach(r => next.add(recordKey(r)));
       return next;
     });
     lastClickedIndexRef.current = -1;
   };
   const clearSelection = () => { setSelectedKeys(new Set()); lastClickedIndexRef.current = -1; };
+  const toggleSelectMode = () => {
+    if (selectMode) {
+      clearSelection();
+      setSelectMode(false);
+    } else {
+      setSelectMode(true);
+    }
+  };
+  const handleRefresh = () => {
+    if (isArchive) {
+      runArchiveSearch();
+    } else {
+      setSearch('');
+      setPage(1);
+      setMobileLimit(PAGE_SIZE);
+      loadRecords?.({ force: true, days: MORGUE_WINDOW_DAYS });
+    }
+  };
 
   // Step through the (filtered, newest-first) list from the open record.
   const stepRecord = (dir) => {
     setSelectedRecord(cur => {
       if (!cur) return cur;
-      const list = (filtered && filtered.length ? filtered : paginated);
+      const list = (filtered && filtered.length ? filtered : pageItems);
       const i = list.findIndex(r => recordKey(r) === recordKey(cur));
       if (i < 0) return list[0] || cur;
       return list[(i + dir + list.length) % list.length];
@@ -292,7 +341,7 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' }}>
+    <div className={`morgue-root${selectMode ? ' morgue-selecting' : ''}${selectedCount > 0 ? ' morgue-has-selection' : ''}`} style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' }}>
 
       {!canAccess && (
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '3rem', gap: 16 }}>
@@ -308,19 +357,32 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
 
       {canAccess && (<>
       {showHolidayNotice && (
-        <div role="note" aria-label="Christmas morgue records notice" style={{
+        <div role="note" aria-label="Christmas morgue records notice" className={`morgue-notice${noticeExpanded ? ' expanded' : ''}`} style={{
           padding: '10px 16px', margin: '8px 22px 0', borderRadius: 8,
           background: 'var(--amber-dim)', border: '1px solid var(--amber)',
           color: 'var(--amber)', fontSize: 12.5, display: 'flex', gap: 8,
           alignItems: 'flex-start',
         }}>
           <i className="fas fa-exclamation-triangle" style={{ marginTop: 1 }} />
-          <span style={{ flex: 1 }}>
-            Due to the Christmas holidays, the morgue records will not be updated. If you require urgent records, please ask Alyson Frost (<strong>fr0stydev</strong> on Discord). We aim to resume this service on the 27th of December, possibly sooner.
+          <span style={{ flex: 1 }} className="morgue-notice-text">
+            <span className="morgue-notice-long">
+              Due to the Christmas holidays, the morgue records will not be updated. If you require urgent records, please ask Alyson Frost (<strong>fr0stydev</strong> on Discord). We aim to resume this service on the 27th of December, possibly sooner.
+            </span>
+            <span className="morgue-notice-short">
+              Morgue records paused for Christmas. Urgent requests: ask Alyson Frost (<strong>fr0stydev</strong> on Discord). Resumes ~27 Dec.
+            </span>{' '}
+            <button
+              type="button"
+              className="morgue-notice-details"
+              onClick={() => setNoticeExpanded(v => !v)}
+              aria-expanded={noticeExpanded}
+            >
+              {noticeExpanded ? 'Less' : 'Details'}
+            </button>
           </span>
           <button
             type="button"
-            className="btn btn-ghost"
+            className="btn btn-ghost morgue-notice-dismiss"
             onClick={dismissHolidayNotice}
             aria-label="Dismiss Christmas morgue records notice"
             title="Dismiss"
@@ -329,12 +391,12 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
               color: 'var(--amber)', borderColor: 'var(--amber)',
             }}
           >
-            <i className="fas fa-xmark me-1" />Dismiss
+            <i className="fas fa-xmark me-1" /><span className="morgue-notice-dismiss-label">Dismiss</span>
           </button>
         </div>
       )}
       {morgueBanner && (
-        <div style={{
+        <div className="morgue-admin-banner" style={{
           padding: '10px 16px', margin: '8px 22px 0', borderRadius: 8,
           background: morgueBanner.type === 'warning' ? 'var(--amber-dim)' : 'var(--teal-dim)',
           border: `1px solid ${morgueBanner.type === 'warning' ? 'var(--amber)' : 'var(--teal)'}`,
@@ -345,17 +407,17 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
           <span style={{ flex: 1 }}>{morgueBanner.text}</span>
         </div>
       )}
-      <div style={{ padding: '12px 18px 10px', borderBottom: '1px solid var(--border)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10 }}>
-          <span style={{ fontSize: 16, fontWeight: 800, color: 'var(--text)' }}>Morgue Records</span>
-          <span style={{ fontSize: 11, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
+      <div className="morgue-header" style={{ padding: '12px 18px 10px', borderBottom: '1px solid var(--border)' }}>
+        <div className="morgue-header-row" style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10 }}>
+          <span className="morgue-title" style={{ fontSize: 16, fontWeight: 800, color: 'var(--text)' }}>Morgue Records</span>
+          <span className="morgue-subtitle" style={{ fontSize: 11, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
             {isArchive
               ? `Archive results · ${records.length.toLocaleString()}${archiveTotal !== null ? ` of ${archiveTotal.toLocaleString()}` : ''}`
               : morgueScope?.type === 'window'
                 ? `Newest ${records.length.toLocaleString()}${archiveTotal !== null ? ` of ${archiveTotal.toLocaleString()}` : ''} · last ${MORGUE_WINDOW_DAYS} days`
                 : `${records.length.toLocaleString()} intakes`}
           </span>
-          <span style={{
+          <span className="morgue-updated-pill" style={{
             marginLeft: 'auto', fontSize: 11, whiteSpace: 'nowrap',
             color: isOverdue ? 'var(--amber)' : 'var(--teal)',
             border: `1px solid ${isOverdue ? 'var(--amber)' : 'var(--teal)'}`,
@@ -365,10 +427,29 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
           </span>
         </div>
         <div className="lookup-bar" style={{ marginBottom: 8 }}>
-          <input type="text" placeholder="Search by decedent name, OOC name, case ID or street…" value={search}
-            onChange={e => setSearch(e.target.value)} />
+          <div className="morgue-search-wrap">
+            <input
+              type="text"
+              className="morgue-search-input"
+              placeholder="Search name, case ID or street"
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              aria-label="Search morgue records"
+            />
+            {search && (
+              <button
+                type="button"
+                className="morgue-search-clear"
+                onClick={() => { setSearch(''); setPage(1); }}
+                aria-label="Clear search"
+                title="Clear search"
+              >
+                <i className="fas fa-xmark" />
+              </button>
+            )}
+          </div>
           <button
-            className="btn btn-ghost"
+            className={`btn btn-ghost morgue-archive-btn${search.trim() ? '' : ' morgue-archive-idle'}`}
             style={{ fontSize: 12, whiteSpace: 'nowrap', borderRadius: 20, padding: '8px 16px' }}
             onClick={runArchiveSearch}
             disabled={searchingArchive || !search.trim()}
@@ -377,7 +458,7 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
             {searchingArchive ? <><i className="fas fa-spinner fa-spin me-1" />Searching…</> : <><i className="fas fa-archive me-1" />Search Morgue Archive</>}
           </button>
           <button
-            className="btn btn-ghost"
+            className={`btn btn-ghost morgue-ck-btn${ckOnly ? ' is-active' : ''}`}
             style={{
               fontSize: 12, whiteSpace: 'nowrap', borderRadius: 20, padding: '8px 16px',
               ...(ckOnly ? { borderColor: 'var(--amber)', color: 'var(--amber)' } : {}),
@@ -406,14 +487,22 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
               </button>
             </div>
           )}
-          <button className="btn btn-ghost" style={{ fontSize: 12, whiteSpace: 'nowrap' }}
+          <button className="btn btn-ghost morgue-bodymap-btn" style={{ fontSize: 12, whiteSpace: 'nowrap' }}
             onClick={() => { setShowBodyMap(true); }}
             title="Show a map of body counts per street">
             <i className="fas fa-map-location-dot me-1" /> Body Map
           </button>
+          <button
+            type="button"
+            className={`btn btn-ghost morgue-select-toggle${selectMode ? ' is-active' : ''}`}
+            onClick={toggleSelectMode}
+            title={selectMode ? 'Finish selecting records' : 'Select records for a batch autopsy request'}
+          >
+            <i className="fas fa-square-check me-1" />{selectMode ? 'Done' : 'Select'}
+          </button>
         </div>
         {isArchive && (
-          <div style={{
+          <div className="morgue-archive-bar" style={{
             display: 'flex', alignItems: 'center', gap: 10, margin: '0 0 8px',
             padding: '8px 12px', borderRadius: 8,
             background: 'var(--teal-dim)', border: '1px solid var(--border-accent)',
@@ -429,7 +518,51 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
             </button>
           </div>
         )}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 10.5, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
+        <div className="morgue-mobile-status">
+          <span className="morgue-mobile-count">
+            {isArchive
+              ? `${records.length.toLocaleString()} archive results`
+              : `${filtered.length.toLocaleString()} ${filtered.length === 1 ? 'record' : 'records'}${search.trim() || ckOnly ? ` of ${records.length.toLocaleString()}` : ''}`}
+          </span>
+          <span
+            className="morgue-mobile-updated"
+            style={{
+              color: isOverdue ? 'var(--amber)' : 'var(--teal)',
+              borderColor: isOverdue ? 'var(--amber)' : 'var(--teal)',
+            }}
+            title={`Morgue records are re-imported by hand about every 48 hours, sometimes longer.\nLast import: ${formatStamp(recordsLastUpdated)}`}
+          >
+            {recordsLastUpdated
+              ? `Updated ${formatMorgueAge(recordsLastUpdated, clockTick)}${isOverdue ? ' — overdue' : ''}`
+              : records.length > 0 ? 'Update time unavailable' : 'No records'}
+          </span>
+          <button
+            type="button"
+            className="morgue-status-btn"
+            onClick={handleRefresh}
+            title={isArchive ? 'Re-run the archive search' : `Refresh the newest ${MORGUE_WINDOW_DAYS} days`}
+            aria-label="Refresh morgue records"
+          >
+            <i className="fas fa-sync" />
+          </button>
+          <button
+            type="button"
+            className={`morgue-status-btn morgue-status-update-btn${isOverdue ? ' is-overdue' : ''}`}
+            disabled={requestingUpdate || cooldownRemainingMs > 0}
+            onClick={handleRequestUpdate}
+            title={
+              cooldownRemainingMs > 0
+                ? `A refresh was already requested ${formatMorgueAge(updateRequest?.at, clockTick)}${updateRequest?.by ? ` by ${updateRequest.by}` : ''} — the records team has been notified`
+                : updateRequest?.at
+                  ? `Last requested ${formatMorgueAge(updateRequest.at, clockTick)}${updateRequest?.by ? ` by ${updateRequest.by}` : ''}`
+                  : 'Ask the records team to re-import the latest in-game morgue logs'
+            }
+            aria-label="Request morgue records update"
+          >
+            <i className={`fas ${requestingUpdate ? 'fa-spinner fa-spin' : cooldownRemainingMs > 0 ? 'fa-check' : 'fa-bullhorn'}`} />
+          </button>
+        </div>
+        <div className="morgue-scan-summary" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 10.5, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
           <input
             ref={selectAllRef}
             type="checkbox"
@@ -438,12 +571,13 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
             title="Select every body on this page"
             aria-label="Select every body on this page"
           />
-          <span>Showing {filtered.length} of {records.length}{isArchive ? ' (archive results)' : morgueScope?.type === 'window' ? ` (newest ${MORGUE_WINDOW_DAYS} days)` : ''} · newest first · tick rows for batch requests (shift-click selects a range)</span>
+          <span className="morgue-scan-desktop">Showing {filtered.length} of {records.length}{isArchive ? ' (archive results)' : morgueScope?.type === 'window' ? ` (newest ${MORGUE_WINDOW_DAYS} days)` : ''} · newest first · tick rows for batch requests (shift-click selects a range)</span>
+          <span className="morgue-scan-mobile">Select all on this page</span>
           {selectedCount > 0 && <span style={{ color: 'var(--teal)' }}>· {selectedCount} selected</span>}
         </div>
       </div>
 
-      <div style={{ flex: 1, overflow: 'auto', padding: '10px 18px', position: 'relative' }}>
+      <div className="morgue-list" style={{ flex: 1, overflow: 'auto', padding: '10px 18px', position: 'relative' }}>
         {isLoading && (
           <div style={{
             position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
@@ -471,7 +605,7 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
           </div>
         )}
         {!isLoading && <>
-        {paginated.map((r, index) => {
+        {pageItems.map((r, index) => {
           const isSelected = selectedKeys.has(recordKey(r));
           const isCK = recordContainsCK(r);
           const sexBadge = /^f/i.test(String(r.sex || '')) ? 'FEMALE' : /^m/i.test(String(r.sex || '')) ? 'MALE' : '';
@@ -481,7 +615,7 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
           const woundCount = Array.isArray(r.findings) ? r.findings.length : 0;
           const slugCount = Array.isArray(r.bullets) ? r.bullets.length : 0;
           return (
-          <div key={r.firebaseKey || r.caseId} style={{
+          <div key={r.firebaseKey || r.caseId} className="morgue-card" style={{
             display: 'flex', gap: 12, alignItems: 'center',
             background: '#111a26',
             border: `1px solid ${isSelected ? 'var(--teal)' : isCK ? '#e0494f' : '#26374c'}`,
@@ -489,6 +623,7 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
             borderRadius: 10, padding: '12px 16px', marginBottom: 8,
           }}>
             <input
+              className="morgue-row-check"
               type="checkbox"
               checked={isSelected}
               onChange={toggleSelect(r, index)}
@@ -496,7 +631,7 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
               title="Add this body to a batch autopsy request (shift-click for a range)"
               aria-label={`Select ${r.name || 'record'} (case ${r.caseId || 'unknown'})`}
             />
-            <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="morgue-card-main" style={{ flex: 1, minWidth: 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <span style={{ fontFamily: 'var(--mono)', fontSize: 12, color: '#8ea3b8' }}>#{r.caseId}</span>
                 <span style={{ fontSize: 14, fontWeight: 700, color: '#e9f0f7' }}>{r.name || 'Unknown'}</span>
@@ -507,23 +642,33 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
                   <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: 0.6, padding: '2px 8px', borderRadius: 20, background: '#33475f', color: '#fff' }}>{sexBadge}</span>
                 )}
               </div>
-              <div style={{ fontSize: 12, color: '#8ea3b8', marginTop: 3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              <div className="morgue-card-meta" style={{ fontSize: 12, color: '#8ea3b8', marginTop: 3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {r.location || '—'} · {shortTOD(r.timeOfDeath)} · {r.causeOfDeath || '—'} · {woundCount} {woundCount === 1 ? 'wound' : 'wounds'}
                 {slugCount > 0 && <> · {slugCount} {slugCount === 1 ? 'projectile' : 'projectiles'}</>}
                 {narcLabel && <> · <span style={{ color: '#e8b64c' }}>● {narcLabel}</span></>}
               </div>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
-              <button className="btn-view" style={{ borderColor: 'transparent', color: 'var(--text-muted)' }} onClick={() => { setSelectedRecord(r); setShowDetailModal(true); }}>
+            <div className="morgue-card-actions" style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+              <button className="btn-view morgue-view-btn" style={{ borderColor: 'transparent', color: 'var(--text-muted)' }} onClick={() => { setSelectedRecord(r); setShowDetailModal(true); }}>
                 <i className="fas fa-eye me-1" style={{ fontSize: 10 }} /> View Record
               </button>
-              <button className="btn-view" style={{ borderColor: 'var(--teal)', color: 'var(--teal)' }} onClick={() => { setRequestingAutopsy(r); }}>
+              <button className="btn-view morgue-autopsy-btn" style={{ borderColor: 'var(--teal)', color: 'var(--teal)' }} onClick={() => { setRequestingAutopsy(r); }}>
                 <i className="fas fa-microscope me-1" style={{ fontSize: 10 }} /> Request Autopsy
               </button>
             </div>
           </div>
           );
         })}
+        {isPhone && filtered.length > mobileLimit && (
+          <button
+            type="button"
+            className="btn btn-ghost morgue-load-more"
+            onClick={() => setMobileLimit(n => n + PAGE_SIZE)}
+          >
+            <i className="fas fa-chevron-down me-1" /> Load more
+            <span className="morgue-load-more-count"> ({Math.min(mobileLimit, filtered.length).toLocaleString()} of {filtered.length.toLocaleString()})</span>
+          </button>
+        )}
         {filtered.length === 0 && !isLoading && !(records.length === 0 && !search) && (
           <div className="no-results" style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-faint)', fontSize: 13 }}>
             <i className="fas fa-microscope" style={{ fontSize: 28, display: 'block', marginBottom: 8, opacity: 0.3 }} />
@@ -533,7 +678,7 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
         </>}
       </div>
 
-      <div className="doc-footer" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '12px 18px' }}>
+      <div className="doc-footer morgue-desktop-footer" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '12px 18px' }}>
         <span style={{ fontSize: 11.5, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
           Page {safePage} of {totalPages} ({filtered.length} filtered of {records.length} total)
           {ckOnly && <span style={{ color: 'var(--amber)' }}> · CK only</span>}
@@ -581,7 +726,7 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
           </button>
           <button className="btn btn-ghost"
             title={isArchive ? 'Re-run the archive search' : `Refresh the newest ${MORGUE_WINDOW_DAYS} days (this does not ask staff to re-import the in-game morgue)`}
-            onClick={() => { if (isArchive) { runArchiveSearch(); } else { setSearch(''); setPage(1); loadRecords?.({ force: true, days: MORGUE_WINDOW_DAYS }); } }}
+            onClick={handleRefresh}
             style={{ fontSize: 11.5, padding: '6px 12px' }}>
             <i className="fas fa-sync" />
           </button>
