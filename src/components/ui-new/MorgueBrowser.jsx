@@ -740,11 +740,11 @@ const MorgueBrowser = ({ records, isLoading, loadRecords, showNotification, isAu
             display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden',
             position: 'relative', margin: '0 auto',
           }}>
-            {/* No header bar — the Record Card below carries the identity. */}
-            <div className="modal-close" onClick={() => setShowDetailModal(false)} aria-label="Close" title="Close"
-              style={{ position: 'absolute', top: 10, right: 12, zIndex: 2 }}>✕</div>
-
-            <div className="modal-body" style={{ flex: 1, overflowY: 'auto', padding: '14px 18px' }}>
+            <div className="modal-body" style={{ flex: 1, overflowY: 'auto', padding: '14px 18px', position: 'relative' }}>
+              {/* Close lives inside the scrolling body so it scrolls with the
+                  card instead of floating over clipped rows on phones. */}
+              <div className="modal-close" onClick={() => setShowDetailModal(false)} aria-label="Close" title="Close"
+                style={{ position: 'absolute', top: 10, right: 12, zIndex: 2 }}>✕</div>
               {/* The card is the whole modal now: notice + actions live inside it. */}
               <MorgueRecordCard
                 record={selectedRecord}
