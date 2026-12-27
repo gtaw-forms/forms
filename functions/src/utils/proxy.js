@@ -13,7 +13,7 @@ export const fetchExternalUrl = onCall({
         body = null,
         cookie = '',
         customHeaders = {},
-        userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+        userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36'
     } = request.data;
 
     if (!url || typeof url !== 'string') throw new HttpsError('invalid-argument', 'URL is required.');
