@@ -20,6 +20,7 @@ import FixDeployedReportModal from '../Modals/FixDeployedReportModal';
 import DebugFixDeployedModal from '../Modals/DebugFixDeployedModal';
 import AssignedAutopsiesModal from '../Modals/AssignedAutopsiesModal';
 import AutopsyDutyWarningModal from './AutopsyDutyWarningModal';
+import CoronersReportsGuideModal from './CoronersReportsGuideModal';
 import AuditStatusChip from './AuditStatusChip';
 import MapModal from '../Modals/MapModal';
 import PrototypeFieldRenderer from './PrototypeFieldRenderer';
@@ -95,6 +96,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
     setGuideOpen(false);
     markLspdGuideSeen();
   }, []);
+  const [showCoronersGuide, setShowCoronersGuide] = useState(false);
   const [selectedForm, setSelectedForm] = useState(null);
   const [formValues, setFormValues] = useState({});
   const [searchTerm, setSearchTerm] = useState('');
@@ -1828,6 +1830,13 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                       </div>
                     </>
                   )}
+                  <div className="misc-group-label">Guides</div>
+                  <div className="misc-item guide"
+                    onClick={() => { closeMobilePanel(); setShowCoronersGuide(true); }}>
+                    <div className="misc-icon"><i className="fas fa-book-open" /></div>
+                    <div><div className="misc-title">Coroners Reports Guide</div><div className="misc-sub">Scene handling &amp; paperwork basics</div></div>
+                    <div className="arrow">›</div>
+                  </div>
                   <div className="misc-group-label">Administration</div>
                   <div className="misc-item admin"
                     onClick={() => { closeMobilePanel(); navigateTo('/admin'); }}>
@@ -2828,6 +2837,12 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
 
       {/* ─── LSPD Portal Guide (one-time staff tutorial) ─── */}
       <LspdGuideModal open={guideOpen} onClose={closeGuide} />
+
+      {/* ─── Coroners Reports Guide (draft POC) ─── */}
+      <CoronersReportsGuideModal
+        show={showCoronersGuide}
+        onClose={() => setShowCoronersGuide(false)}
+      />
 
       {/* ─── Autopsy duty warning (LFM ruling — shows EVERY time) ─── */}
       <AutopsyDutyWarningModal
