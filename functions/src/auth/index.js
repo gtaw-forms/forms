@@ -4,6 +4,7 @@ import { db, auth } from '../utils/firebase.js';
 import { getConfigValue, getConfig } from '../utils/config.js';
 import { notifyBot } from '../utils/helpers.js';
 import { fetchUcpUserProfile } from './ucpClient.js'; // P1 (a): 15s x3 + backoff UCP helper
+import { validateGtaWorldAccessToken, TokenValidationUnavailableError } from './tokenValidation.js';
 
 /**
  * Helper to fetch Super Admin config from RTDB
@@ -614,73 +615,23 @@ export const validateGtaWorldToken = onCall({
         'http://localhost:3000'
     ]
 }, async (request) => {
-    console.log('[Token Validation] Starting token validation');
-    
     const { accessToken } = request.data;
-    
+
     if (!accessToken) {
         throw new functions.https.HttpsError('invalid-argument', 'Access token is required');
     }
-    
-    try {
-        console.log('[Token Validation] Validating token with GTA World API');
 
-        // P1 (a) cost plan: shared helper (15s x3 + backoff) replaces the
-        // timeout-less fetch. 'unavailable' (UCP outage) maps to valid:false so
-        // callers keep their existing expired-token handling, not a new throw.
-        let userResponse;
-        try {
-            userResponse = await fetchUcpUserProfile(accessToken, { tag: 'TokenValidation' });
-        } catch (helperErr) {
-            if (helperErr.code === 'unavailable') {
-                console.warn('[Token Validation] UCP unreachable, treating as invalid:', helperErr.message);
-                return { success: false, valid: false, error: 'GTA World login servers are not responding; try again in a minute.' };
-            }
-            throw helperErr;
-        }
-        
-        if (!userResponse.ok) {
-            console.log('[Token Validation] Token validation failed:', userResponse.status);
-            return {
-                success: false,
-                valid: false,
-                error: 'Token is invalid or expired',
-                status: userResponse.status
-            };
-        }
-        
-        const responseText = await userResponse.text();
-        let userData;
-        
-        try {
-            userData = JSON.parse(responseText);
-        } catch (parseError) {
-            console.error('[Token Validation] Failed to parse response:', parseError.message);
-            throw new functions.https.HttpsError('internal', 'Invalid response from GTA World API');
-        }
-        
-        console.log('[Token Validation] Token is valid for user:', userData.user?.username || userData.username);
-        
-        return {
-            success: true,
-            valid: true,
-            user: userData.user || userData,
-            timestamp: new Date().toISOString()
-        };
-        
+    try {
+        return await validateGtaWorldAccessToken(accessToken);
     } catch (error) {
-        console.error('[Token Validation] Error validating token:', error);
-        
-        if (error.code) {
-            throw error; // Re-throw Firebase errors
+        if (error instanceof TokenValidationUnavailableError) {
+            // UCP outage/issue: surface as 'unavailable' (the web client's
+            // catch path keeps the session with a warning; it never logs out
+            // on a thrown validation error). The outage was already reported
+            // to the dev Discord by validateGtaWorldAccessToken.
+            throw new functions.https.HttpsError('unavailable', error.message);
         }
-        
-        return {
-            success: false,
-            valid: false,
-            error: 'Failed to validate token',
-            originalError: error.message
-        };
+        throw error;
     }
 });
 

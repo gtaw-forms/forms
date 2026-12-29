@@ -135,6 +135,22 @@ describe('sliding 6h GTAW storage', () => {
         expect(localStorage.getItem('gta-user-data')).toBeNull();
     });
 
+    it('validateStoredSession keeps the session when validation throws (UCP outage)', async () => {
+        localStorage.setItem('gta-user-data', JSON.stringify(USER));
+        localStorage.setItem('gta-access-token', 'tab-token');
+        localStorage.setItem('gta-last-active', String(Date.now() - 1000));
+        triggerValidateGtaWorldToken.mockRejectedValueOnce(
+            Object.assign(new Error('GTA World login servers are not responding right now.'), { code: 'functions/unavailable' })
+        );
+
+        const res = await validateStoredSession();
+
+        expect(res.valid).toBe(true);
+        expect(res.warning).toMatch(/Token validation skipped/);
+        expect(localStorage.getItem('gta-user-data')).not.toBeNull();
+        expect(localStorage.getItem('gta-access-token')).toBe('tab-token');
+    });
+
     it('isSessionExpired starts the clock when no timestamp exists', () => {
         expect(isSessionExpired()).toBe(false);
         expect(localStorage.getItem('gta-last-active')).not.toBeNull();
