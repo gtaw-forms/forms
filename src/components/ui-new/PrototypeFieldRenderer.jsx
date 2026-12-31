@@ -351,6 +351,58 @@ const PrototypeFieldRenderer = ({
 
     /* ─── Radio ─── */
     case 'radio': {
+      if (field.variant === 'cards') {
+        const opts = (field.options || []).map(opt => (typeof opt === 'object' && opt !== null
+          ? { value: opt.value, label: opt.label ?? opt.value, description: opt.description || '' }
+          : { value: opt, label: String(opt), description: '' }));
+        const current = String(value ?? '');
+        return (
+          <div className={`field${field.layout === 'full' || !field.layout ? ' full' : ''}`}>
+            <label>{field.label}</label>
+            <div className="choice-cards" role="radiogroup" aria-label={field.label}>
+              {opts.map(opt => {
+                const active = current === String(opt.value ?? '');
+                return (
+                  <button
+                    key={String(opt.value)}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={`choice-card${active ? ' active' : ''}`}
+                    onClick={() => onChange(opt.value)}
+                  >
+                    <span className="choice-card-title">{opt.label}</span>
+                    {opt.description && <span className="choice-card-desc">{opt.description}</span>}
+                  </button>
+                );
+              })}
+            </div>
+            {field.name === 'typeOfDeath' && current === 'PK' && (
+              <div className="decedent-sex-row">
+                <span className="decedent-sex-label">Sex</span>
+                <div className="decedent-sex-pills" role="group" aria-label="John/Jane Doe sex">
+                  <button
+                    type="button"
+                    className={`decedent-sex-pill${(allValues?.decedentName || 'John Doe') === 'John Doe' ? ' active' : ''}`}
+                    aria-pressed={(allValues?.decedentName || 'John Doe') === 'John Doe'}
+                    onClick={() => onFieldChange?.('decedentName', 'John Doe')}
+                  >
+                    Male
+                  </button>
+                  <button
+                    type="button"
+                    className={`decedent-sex-pill${allValues?.decedentName === 'Jane Doe' ? ' active' : ''}`}
+                    aria-pressed={allValues?.decedentName === 'Jane Doe'}
+                    onClick={() => onFieldChange?.('decedentName', 'Jane Doe')}
+                  >
+                    Female
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      }
       if (field.variant === 'segmented') {
         const opts = (field.options || []).map(opt => (typeof opt === 'object' && opt !== null
           ? { value: opt.value, label: opt.label ?? opt.value }
@@ -1114,28 +1166,7 @@ const PrototypeFieldRenderer = ({
         <div className="field">
           <label>{field.label}{field.required && <span className="req">*</span>}</label>
           {field.name === 'decedentName' && allValues.typeOfDeath === 'PK' ? (
-            <div>
-              <input type="text" value={allValues.decedentName || 'John Doe'} disabled
-                style={{ opacity: 0.6, cursor: 'not-allowed' }} />
-              <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                <button type="button"
-                  onClick={() => onFieldChange('decedentName', 'John Doe')}
-                  style={{
-                    flex: 1, padding: '0.6rem',
-                    background: allValues.decedentName === 'John Doe' ? 'var(--teal)' : 'var(--bg-surface)',
-                    border: '1px solid var(--border)', color: allValues.decedentName === 'John Doe' ? '#ffffff' : 'var(--text)',
-                    borderRadius: 6, cursor: 'pointer', fontWeight: 600, fontSize: 13,
-                  }}>Male</button>
-                <button type="button"
-                  onClick={() => onFieldChange('decedentName', 'Jane Doe')}
-                  style={{
-                    flex: 1, padding: '0.6rem',
-                    background: allValues.decedentName === 'Jane Doe' ? 'var(--teal)' : 'var(--bg-surface)',
-                    border: '1px solid var(--border)', color: allValues.decedentName === 'Jane Doe' ? '#ffffff' : 'var(--text)',
-                    borderRadius: 6, cursor: 'pointer', fontWeight: 600, fontSize: 13,
-                  }}>Female</button>
-              </div>
-            </div>
+            <div className="decedent-name-readonly">{allValues.decedentName || 'John Doe'}</div>
           ) : (
             <input type="text" value={value || ''} onChange={e => onChange(e.target.value)}
               placeholder={field.placeholder || ''} />
