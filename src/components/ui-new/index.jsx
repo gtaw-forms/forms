@@ -28,7 +28,7 @@ import PrototypeFieldRenderer from './PrototypeFieldRenderer';
 import MorgueBrowser from './MorgueBrowser';
 import CasingsDirectory from './CasingsDirectory';
 import { isMaintainerSession, getMaintainerEnvValue } from '../../utils/maintainerGate';
-import { groupFieldsIntoSections, summarizeSection, countSectionFields } from '../../utils/formSections';
+import { groupFieldsIntoSections, summarizeSection, getSectionProgress } from '../../utils/formSections';
 import LeoView from '../migration-ui/LeoView';
 import { useLeoReports } from '../migration-ui/useLeoReports';
 import LspdGuideModal from '../migration-ui/LspdGuideModal';
@@ -2291,15 +2291,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                       sectionNumber += 1;
                       const storageKey = `${activeForm.firebaseKey || 'form'}:${group.key}`;
                       const collapsed = collapsedSections.has(storageKey);
-                      const total = countSectionFields(group.fields, sectionCountTypes);
-                      const filled = group.fields.filter(f => {
-                        if (!f?.name || !sectionCountTypes.includes(f.type) || f.type === 'checkbox' || f.type === 'body_tampered') return false;
-                        const v = formValues[f.name];
-                        if (Array.isArray(v)) return v.some(x => x !== '' && x != null);
-                        if (typeof v === 'object' && v !== null) return Object.values(v).some(Boolean);
-                        return !!(v && String(v).trim());
-                      }).length;
-                      const complete = total > 0 && filled === total;
+                      const { total, filled, complete } = getSectionProgress(group.fields, formValues, sectionCountTypes);
                       const summary = collapsed ? summarizeSection(group.fields, formValues) : '';
                       const iconClass = group.header.icon ? String(group.header.icon).replace(/^fas\s+/, '') : '';
                       return (

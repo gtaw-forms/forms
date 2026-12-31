@@ -3,6 +3,7 @@ import {
     groupFieldsIntoSections,
     summarizeSection,
     countSectionFields,
+    getSectionProgress,
 } from '../src/utils/formSections.js';
 
 const section = (label, extra = {}) => ({ type: 'section', label, ...extra });
@@ -70,7 +71,7 @@ describe('summarizeSection', () => {
 });
 
 describe('countSectionFields', () => {
-    const fillable = ['input', 'select', 'textarea', 'radio', 'timer', 'checkbox', 'image', 'information_state', 'section', 'body_tampered'];
+    const fillable = ['input', 'select', 'textarea', 'radio', 'timer', 'checkbox', 'image', 'information_state', 'section', 'body_tampered', 'multi_officer'];
     it('counts fillable named fields, excluding checkboxes and decorative types', () => {
         const fields = [
             { type: 'information_state', content: 'x' },
@@ -81,5 +82,70 @@ describe('countSectionFields', () => {
             { type: 'section', label: 'S' },
         ];
         expect(countSectionFields(fields, fillable)).toBe(2);
+    });
+});
+
+describe('getSectionProgress', () => {
+    const fillable = ['input', 'select', 'radio', 'timer', 'checkbox', 'body_tampered', 'multi_officer', 'multi_employee_select'];
+    const requestFields = [
+        { type: 'information_state', content: 'x' },
+        { type: 'checkbox', name: 'ReportRequested', associatedInputField: { name: 'requestingOfficer' } },
+        { type: 'body_tampered', name: 'bodyTampered', associatedInputField: { name: 'bodyTamperedReason' } },
+        { type: 'multi_officer', name: 'additionalRecipients' },
+    ];
+
+    it('counts Request Details as complete when requested officer + department are filled', () => {
+        const p = getSectionProgress(requestFields, {
+            ReportRequested: true,
+            requestingOfficer: 'Felix Guillen',
+            department: 'lssd',
+            bodyTampered: false,
+            additionalRecipients: [{ officer: 'Blair Bennett', department: 'lssd' }],
+        }, fillable);
+        expect(p).toEqual({ total: 3, filled: 3, complete: true });
+    });
+
+    it('is incomplete when a ticked checkbox associated input / department is missing', () => {
+        const p = getSectionProgress(requestFields, {
+            ReportRequested: true,
+            requestingOfficer: 'Felix Guillen',
+            department: '',
+        }, fillable);
+        expect(p).toEqual({ total: 2, filled: 1, complete: false });
+    });
+
+    it('counts body-tampered reason only when ticked and flags blank recipient rows', () => {
+        const withTamper = getSectionProgress(requestFields, {
+            bodyTampered: true,
+            bodyTamperedReason: 'looted',
+            additionalRecipients: [{ officer: '' }],
+        }, fillable);
+        expect(withTamper).toEqual({ total: 2, filled: 1, complete: false });
+        const unticked = getSectionProgress(requestFields, { bodyTampered: false }, fillable);
+        expect(unticked).toEqual({ total: 0, filled: 0, complete: false });
+    });
+
+    it('Scene Information completes with the timers even when optional Assisting Staff is blank', () => {
+        const sceneFields = [
+            field('dateTime', 'timer'),
+            field('pronouncedTimeOfDeath', 'timer'),
+            field('additionalstaff', 'multi_employee_select'),
+        ];
+        expect(getSectionProgress(sceneFields, {
+            dateTime: '2026-12-31T21:40',
+            pronouncedTimeOfDeath: '22:05',
+            additionalstaff: [],
+        }, fillable)).toEqual({ total: 2, filled: 2, complete: true });
+        // Filled staff counts as an extra completed item; missing timer stays incomplete.
+        expect(getSectionProgress(sceneFields, {
+            dateTime: '2026-12-31T21:40',
+            pronouncedTimeOfDeath: '22:05',
+            additionalstaff: ['M. Lee'],
+        }, fillable)).toEqual({ total: 3, filled: 3, complete: true });
+        expect(getSectionProgress(sceneFields, {
+            dateTime: '2026-12-31T21:40',
+            pronouncedTimeOfDeath: '',
+            additionalstaff: [],
+        }, fillable)).toEqual({ total: 2, filled: 1, complete: false });
     });
 });

@@ -85,3 +85,55 @@ export function countSectionFields(fields, fillableTypes) {
     );
     return list.length;
 }
+
+const hasValue = (v) => {
+    if (Array.isArray(v)) return v.some((x) => x !== '' && x != null);
+    if (typeof v === 'object' && v !== null) return Object.values(v).some(Boolean);
+    return !!(v && String(v).trim());
+};
+
+/**
+ * Section progress mirroring the footer's rules + conditional associated
+ * fields: a ticked checkbox/body_tampered counts its associated input (and
+ * ReportRequested also counts the always-required `department`), and filled
+ * multi_officer recipient rows count too. Without this, Request Details has no
+ * directly fillable fields and never reaches "complete".
+ */
+// Optional-when-blank fields: they count only once filled, so leaving one
+// empty never blocks a section from showing as complete.
+const OPTIONAL_IF_BLANK = new Set(['additionalstaff']);
+
+export function getSectionProgress(fields, values, fillableTypes) {
+    const counted = new Set(Array.isArray(fillableTypes) ? fillableTypes : []);
+    let total = 0;
+    let filled = 0;
+    const seen = new Set();
+    const addKey = (key) => {
+        if (!key || seen.has(key)) return;
+        seen.add(key);
+        total += 1;
+        if (hasValue(values?.[key])) filled += 1;
+    };
+    for (const f of Array.isArray(fields) ? fields : []) {
+        if (!f) continue;
+        if (f.name && counted.has(f.type) && f.type !== 'checkbox' && f.type !== 'body_tampered' && f.type !== 'multi_officer') {
+            if ((OPTIONAL_IF_BLANK.has(f.name) || f.required === false) && !hasValue(values?.[f.name])) continue;
+            addKey(f.name);
+            continue;
+        }
+        if ((f.type === 'checkbox' || f.type === 'body_tampered') && hasValue(values?.[f.name])) {
+            const assocKey = f.associatedInputField?.name || (f.type === 'body_tampered' ? `${f.name || 'bodyTampered'}Reason` : null);
+            addKey(assocKey);
+            if (f.name === 'ReportRequested') addKey('department');
+            continue;
+        }
+        if (f.type === 'multi_officer') {
+            const rows = Array.isArray(values?.[f.name]) ? values[f.name] : [];
+            for (const row of rows) {
+                total += 1;
+                if (String(row?.officer || '').trim()) filled += 1;
+            }
+        }
+    }
+    return { total, filled, complete: total > 0 && filled === total };
+}
