@@ -313,7 +313,10 @@ const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRec
                         gap: 8, alignItems: 'center', padding: '9px 12px',
                         borderBottom: '1px solid #26374c', cursor: 'pointer',
                         background: row.multiple ? 'rgba(232,163,61,0.055)' : 'transparent',
-                        ...(isOpen && row.multiple ? { borderLeft: `3px solid ${AMBER}`, paddingLeft: 9 } : {}),
+                        // Open-state accent is drawn INSIDE the row (inset
+                        // shadow) so the grid columns stay pixel-aligned with
+                        // every other row and the header (no border/padding shift).
+                        ...(isOpen && row.multiple ? { boxShadow: `inset 3px 0 0 ${AMBER}` } : {}),
                       }}
                     >
                       <span
