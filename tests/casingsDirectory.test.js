@@ -183,4 +183,13 @@ describe('filterCasings', () => {
         const out = filterCasings(rows, { sort: 'newest' });
         expect(out[0].id).toBe(ID_E); // latest 2026-12-06
     });
+
+    it('defaults to newest-first and searches resolved LSPD officer names', () => {
+        const withOfficer = rows.map((r) => (r.id === '212684'
+            ? { ...r, lspdOfficer: { name: 'Brian Garcia', rank: 'Police Officer III' } }
+            : r));
+        expect(filterCasings(withOfficer)[0].id).toBe(ID_E);
+        expect(filterCasings(withOfficer, { query: 'brian garcia' }).map((r) => r.id)).toEqual(['212684']);
+        expect(filterCasings(withOfficer, { query: 'police officer iii' }).map((r) => r.id)).toEqual(['212684']);
+    });
 });

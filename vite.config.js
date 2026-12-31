@@ -150,6 +150,14 @@ export default defineConfig(({ mode }) => {
             rewrite: () => '/api/morgue',
             headers: { 'x-api-key': devMorgueKey },
           },
+          // Developer-only LSPD officer lookup in the dev-bypass casings view.
+          '/dev-lspd-roster': {
+            target: devMorgueTarget,
+            changeOrigin: true,
+            secure: false,
+            rewrite: () => '/api/roster/lspd',
+            headers: { 'x-api-key': devMorgueKey },
+          },
         },
       } : {}),
     }

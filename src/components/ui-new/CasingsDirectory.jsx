@@ -5,18 +5,23 @@ import {
 import {
   buildCasingsIndex, getCalibreFacets, filterCasings, casingsRecordKey,
 } from '../../utils/casingsDirectory';
+import { normalizeLspdOfficerLookup, resolveLspdOfficer } from '../../utils/lspdOfficerLookup';
+import { triggerGetOfficerRoster } from '../../services/firebaseFunctions';
+import { isDevAuthBypassEnabled } from '../../utils/devMode';
 import MorgueRecordCard from './MorgueRecordCard';
 
 /**
- * CasingsDirectory.jsx — maintainer-only directory of morgue casings.
+ * CasingsDirectory.jsx — Forensic Medicine Lab - Casings directory.
  *
  * One row per striation ID; rows with the same ID on >=2 distinct death records
  * are highlighted as "multiple deaths". Calibre is a filter/display attribute,
  * never a link. Casing IDs and calibres are rendered UNREDACTED here (unlike
- * the record card / BBCode export), which is why the nav entry is gated to the
- * Website Developer/Maintainer (see utils/maintainerGate.js).
+ * the record card / BBCode export), so the nav entry is gated to PHMC staff
+ * (see ui-new/index.jsx). `developerAccess` unlocks the Website
+ * Developer/Maintainer-only LSPD officer-id lookup on short "Officer ID" rows.
  */
 
+const PAGE_TITLE = 'Forensic Medicine Lab - Casings';
 const PAGE_SIZE = 50;
 
 const shortTOD = (t) => {
@@ -28,15 +33,16 @@ const shortTOD = (t) => {
 const AMBER = '#E8A33D';
 const RED = '#E5566B';
 
-const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRecords, isAuthenticated }) => {
+const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRecords, isAuthenticated, developerAccess = false }) => {
   const [search, setSearch] = useState('');
   const [calibreKey, setCalibreKey] = useState('all');
   const [multipleOnly, setMultipleOnly] = useState(false);
-  const [sort, setSort] = useState('linked');
+  const [sort, setSort] = useState('newest');
   const [expandedId, setExpandedId] = useState(null);
   const [page, setPage] = useState(1);
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [clockTick, setClockTick] = useState(() => Date.now());
+  const [lspdLookup, setLspdLookup] = useState({});
 
   const scopeIsFull = morgueScope?.type === 'full';
 
@@ -65,11 +71,47 @@ const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRec
     return () => document.removeEventListener('keydown', onKey);
   }, [selectedRecord]);
 
+  // Developer-only LSPD officer lookup (short casing ids are LEO character ids).
+  // The callable withholds the id map for non-maintainers; the localhost dev
+  // bypass reads the VPS roster through the Vite dev proxy instead.
+  useEffect(() => {
+    if (!developerAccess || !isAuthenticated) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        let source;
+        if (isDevAuthBypassEnabled()) {
+          const res = await fetch('/dev-lspd-roster');
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const json = await res.json();
+          source = json?.members || [];
+        } else {
+          const res = await triggerGetOfficerRoster();
+          source = res?.lspdCharacterIds || {};
+        }
+        if (!cancelled) setLspdLookup(normalizeLspdOfficerLookup(source));
+      } catch (err) {
+        console.warn('[CasingsDirectory] LSPD officer lookup unavailable:', err?.message || err);
+        if (!cancelled) setLspdLookup({});
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [developerAccess, isAuthenticated]);
+
   const index = useMemo(() => buildCasingsIndex(records), [records]);
-  const facets = useMemo(() => getCalibreFacets(index.rows), [index]);
+  const rows = useMemo(() => {
+    if (!developerAccess || Object.keys(lspdLookup).length === 0) return index.rows;
+    return index.rows.map((row) => {
+      if (!row.officerId) return row;
+      const officer = resolveLspdOfficer(lspdLookup, row.id);
+      return officer ? { ...row, lspdOfficer: officer } : row;
+    });
+  }, [index, developerAccess, lspdLookup]);
+  const lspdMatchedCount = useMemo(() => rows.filter((r) => r.lspdOfficer).length, [rows]);
+  const facets = useMemo(() => getCalibreFacets(rows), [rows]);
   const filtered = useMemo(
-    () => filterCasings(index.rows, { query: search, calibreKey, multipleOnly, sort }),
-    [index, search, calibreKey, multipleOnly, sort],
+    () => filterCasings(rows, { query: search, calibreKey, multipleOnly, sort }),
+    [rows, search, calibreKey, multipleOnly, sort],
   );
   const recordsByKey = useMemo(() => {
     const map = new Map();
@@ -121,7 +163,7 @@ const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRec
       {isAuthenticated && (<>
       <div className="morgue-header" style={{ padding: '12px 18px 10px', borderBottom: '1px solid var(--border)' }}>
         <div className="morgue-header-row" style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10 }}>
-          <span className="morgue-title" style={{ fontSize: 16, fontWeight: 800, color: 'var(--text)' }}>Casings Directory</span>
+          <span className="morgue-title" style={{ fontSize: 16, fontWeight: 800, color: 'var(--text)' }}>{PAGE_TITLE}</span>
           <span className="morgue-subtitle" style={{ fontSize: 11, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
             {scopeIsFull
               ? `${index.striationCount.toLocaleString()} striation IDs${index.officerIdCount ? ` + ${index.officerIdCount} officer IDs` : ''} · ${index.bodiesWithCasings.toLocaleString()} bodies · ${index.multiDeathCount.toLocaleString()} in multiple deaths`
@@ -141,7 +183,7 @@ const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRec
             <input
               type="text"
               className="morgue-search-input"
-              placeholder="Search striation ID, case # or decedent"
+              placeholder={developerAccess ? 'Search striation ID, case #, decedent or LSPD officer' : 'Search striation ID, case # or decedent'}
               value={search}
               onChange={e => setSearch(e.target.value)}
               aria-label="Search casings"
@@ -189,8 +231,8 @@ const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRec
             title="Sort casings"
             style={{ width: 'auto', minWidth: 150, margin: 0 }}
           >
-            <option value="linked">Most linked first</option>
             <option value="newest">Newest first</option>
+            <option value="linked">Most linked first</option>
           </select>
         </div>
 
@@ -293,10 +335,13 @@ const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRec
 
               {pageRows.map((row) => {
                 const isOpen = expandedId === row.id;
-                const pillBg = row.multiple ? (row.deathCount >= 3 ? RED : AMBER) : '#1d2a3e';
-                const pillColor = row.multiple ? (row.deathCount >= 3 ? '#fff' : '#1b1304') : '#8ea3b8';
+                const lspd = row.officerId ? (row.lspdOfficer || null) : null;
+                const pillBg = row.multiple
+                  ? (row.deathCount >= 3 ? RED : AMBER)
+                  : lspd ? '#1f5fae' : '#1d2a3e';
+                const pillColor = row.multiple ? (row.deathCount >= 3 ? '#fff' : '#1b1304') : lspd ? '#fff' : '#8ea3b8';
                 const pillText = row.officerId
-                  ? 'Officer ID'
+                  ? (lspd ? 'LSPD' : 'Officer ID')
                   : `${row.deathCount} ${row.deathCount === 1 ? 'death' : 'deaths'}`;
                 return (
                   <div key={row.id}>
@@ -319,18 +364,33 @@ const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRec
                         ...(isOpen && row.multiple ? { boxShadow: `inset 3px 0 0 ${AMBER}` } : {}),
                       }}
                     >
-                      <span
-                        title={row.officerId ? 'LEO character ID recorded by the officer who recovered the casing — not a striation fingerprint' : undefined}
-                        style={{
+                      <div
+                        style={{ minWidth: 0 }}
+                        title={row.officerId
+                          ? (lspd
+                            ? `LEO character ID — LSPD roster match: ${lspd.name}${lspd.rank ? ` (${lspd.rank})` : ''}`
+                            : 'LEO character ID recorded by the officer who recovered the casing — not a striation fingerprint')
+                          : undefined}
+                      >
+                        <span style={{
                           fontFamily: 'var(--mono)', fontSize: 12.5, fontWeight: 700,
                           color: row.multiple ? '#f2c66d' : row.officerId ? '#c3d3e6' : '#e9f0f7', wordBreak: 'break-all',
-                        }}
-                      >
-                        #{row.id}
-                      </span>
+                        }}>
+                          #{row.id}
+                        </span>
+                        {lspd && (
+                          <span style={{
+                            display: 'block', fontFamily: 'var(--sans)', fontSize: 10, fontWeight: 600,
+                            color: '#7fb3ff', marginTop: 2, lineHeight: 1.25,
+                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 150,
+                          }}>
+                            {lspd.name}
+                          </span>
+                        )}
+                      </div>
                       <span
                         title={row.officerId
-                          ? 'Calibre recovered under this officer ID'
+                          ? `Calibre recovered under this officer ID${lspd ? ` (${lspd.name})` : ''}`
                           : row.calibreConflict
                             ? `Calibre differs across records: ${row.calibreEntries.map(c => c.label).join(' / ')}`
                             : row.calibre}
@@ -341,12 +401,15 @@ const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRec
                       >
                         {row.calibre}{row.calibreConflict ? ' !' : ''}
                       </span>
-                      <span style={{
-                        justifySelf: 'start', fontSize: 10.5, fontWeight: 800, letterSpacing: 0.3,
-                        padding: '2px 9px', borderRadius: 20, whiteSpace: 'nowrap',
-                        background: pillBg, color: pillColor,
-                        ...(row.multiple ? {} : { fontWeight: 600 }),
-                      }}>
+                      <span
+                        title={lspd ? `LSPD officer — ${lspd.name}${lspd.rank ? ` (${lspd.rank})` : ''}` : undefined}
+                        style={{
+                          justifySelf: 'start', fontSize: 10.5, fontWeight: 800, letterSpacing: 0.3,
+                          padding: '2px 9px', borderRadius: 20, whiteSpace: 'nowrap',
+                          background: pillBg, color: pillColor,
+                          ...(row.multiple ? {} : { fontWeight: 600 }),
+                        }}
+                      >
                         {pillText}
                       </span>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
@@ -402,6 +465,11 @@ const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRec
                             </button>
                           </div>
                         ))}
+                        {lspd && (
+                          <div style={{ fontSize: 10.5, color: '#7fb3ff', fontWeight: 600 }}>
+                            LSPD officer match: {lspd.name}{lspd.rank ? ` — ${lspd.rank}` : ''} (character ID {row.id})
+                          </div>
+                        )}
                         <div style={{ fontSize: 10.5, color: '#8ea3b8' }}>
                           {row.officerId
                             ? `Short numeric ID (6 digits or fewer) is a Law Enforcement character ID, not a striation match — these casings are not linked as the same firearm. Recorded on ${row.deathCount} ${row.deathCount === 1 ? 'body' : 'bodies'}.`
@@ -422,6 +490,7 @@ const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRec
         {!isLoading && index.officerIdCount > 0 && (
           <div style={{ marginTop: 8, fontSize: 10.5, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
             {index.officerIdCount} short numeric ID{index.officerIdCount === 1 ? '' : 's'} (6 digits or fewer) {index.officerIdCount === 1 ? 'is' : 'are'} a Law Enforcement character ID ({index.officerIdCasings} casings) — shown as &quot;Officer ID&quot;, not counted as casing links.
+            {developerAccess && lspdMatchedCount > 0 ? ` ${lspdMatchedCount} matched to the LSPD roster (developer view).` : ''}
           </div>
         )}
         {!isLoading && index.noIdCount > 0 && (

@@ -1947,7 +1947,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                     <div onClick={() => { setActiveView('casings'); setSelectedForm(null); setFormValues({}); setMobileNavOpen(false); }}
                       className={`form-item${activeView === 'casings' ? ' active' : ''}`}
                       title="PHMC staff only">
-                      <span className="dot" />Casings Directory
+                      <span className="dot" />Forensic Medicine Lab - Casings
                     </div>
                   )}
                 </div>
@@ -2013,8 +2013,8 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
             <i className={`fas ${sidebarCollapsed ? 'fa-chevron-right' : 'fa-chevron-left'}`} />
           </button>
           <div className="topbar-title">
-            <h1>{activeView === 'casings' ? 'Casings Directory' : activeView === 'morgue' ? 'Morgue Records' : activeView === 'leo' ? 'LEO Reports' : activeForm?.name || 'No Form Selected'}</h1>
-            {activeView === 'casings' ? <span className="case-tag">Maintainer</span> : activeView === 'morgue' ? <span className="case-tag">Database</span> : activeView === 'leo' ? <span className="case-tag">Law Enforcement</span> : activeForm && <span className="case-tag">{activeForm.accessType || 'General'}</span>}
+            <h1>{activeView === 'casings' ? 'Forensic Medicine Lab - Casings' : activeView === 'morgue' ? 'Morgue Records' : activeView === 'leo' ? 'LEO Reports' : activeForm?.name || 'No Form Selected'}</h1>
+            {activeView === 'casings' ? <span className="case-tag">PHMC Staff</span> : activeView === 'morgue' ? <span className="case-tag">Database</span> : activeView === 'leo' ? <span className="case-tag">Law Enforcement</span> : activeForm && <span className="case-tag">{activeForm.accessType || 'General'}</span>}
           </div>
           <div className="topbar-center">
             <ServiceStatusTicker />
@@ -2173,6 +2173,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                   morgueScope={morgueScope}
                   ensureFullMorgueRecords={ensureFullMorgueRecords}
                   isAuthenticated={isAuthenticated}
+                  developerAccess={isMaintainer}
                 />
               ) : null
             ) : activeView === 'leo' ? (

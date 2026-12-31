@@ -34,6 +34,24 @@ const MORGUE_API_KEY = process.env.MORGUE_API_KEY;
 // without it — the read key alone yields 403 and surfaces as 500 to clients.
 const MORGUE_WRITE_API_KEY = process.env.MORGUE_WRITE_API_KEY || null;
 
+// Website Developer/Maintainer allowlist (server-side gate for maintainer-only
+// data such as the LSPD character-id lookup). Comma-separated UCP usernames,
+// `gtaw:<accountId>` uids or emails; empty = nobody.
+const MAINTAINER_ID_SET = new Set(
+    String(process.env.MAINTAINER_IDS || '')
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean)
+);
+function isMaintainerCaller(request) {
+    if (MAINTAINER_ID_SET.size === 0) return false;
+    const token = request?.auth?.token || {};
+    const candidates = [token.gtawUsername, token.oauthName, request?.auth?.uid, token.email]
+        .map((v) => String(v ?? '').trim().toLowerCase())
+        .filter(Boolean);
+    return candidates.some((id) => MAINTAINER_ID_SET.has(id));
+}
+
 // Identity headers are set server-side from Firebase Auth claims. The browser
 // cannot spoof these values when the callable function proxies to morgue-api.
 function morgueRequesterHeaders(request) {
@@ -886,6 +904,7 @@ export const getOfficerRoster = onCall({
     const result = {};
     const ranks = {};
     const departmentsFailed = [];
+    let lspdCharacterIds = null;
 
     await Promise.all(departments.map(async (faction) => {
         try {
@@ -913,6 +932,21 @@ export const getOfficerRoster = onCall({
                 if (name && rank) rankMap[name] = rank;
             }
             if (Object.keys(rankMap).length > 0) ranks[faction] = rankMap;
+            // LSPD character-id map (id → name/rank) — only returned to the
+            // Website Developer/Maintainer; backs the developer-only LSPD
+            // lookup in the Forensic Medicine Lab - Casings directory.
+            if (faction === 'lspd') {
+                const idMap = {};
+                for (const member of members) {
+                    const id = String(member?.characterId ?? '').trim();
+                    if (!/^\d{1,7}$/.test(id)) continue;
+                    const name = String(member?.name || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+                    if (!name) continue;
+                    const rank = String(member?.rank || '').trim().slice(0, 120);
+                    idMap[id] = { name, ...(rank ? { rank } : {}) };
+                }
+                if (Object.keys(idMap).length > 0) lspdCharacterIds = idMap;
+            }
         } catch (err) {
             console.error(`[getOfficerRoster] roster/${faction} failed:`, err.message);
             departmentsFailed.push(faction);
@@ -930,6 +964,7 @@ export const getOfficerRoster = onCall({
     return {
         departments: result,
         ranks,
+        ...(isMaintainerCaller(request) && lspdCharacterIds ? { lspdCharacterIds } : {}),
         count,
         fetchedAt: Date.now(),
         departmentsFailed,

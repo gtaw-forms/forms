@@ -199,11 +199,12 @@ export function getCalibreFacets(rows) {
 }
 
 /**
- * Filter + sort casing rows.
+ * Filter + sort casing rows. Default sort is newest-first (the UI also lists
+ * Newest first first in the picker).
  * @param {Array<object>} rows
  * @param {{ query?: string, calibreKey?: string, multipleOnly?: boolean, sort?: 'linked'|'newest' }} [options]
  */
-export function filterCasings(rows, { query = '', calibreKey = '', multipleOnly = false, sort = 'linked' } = {}) {
+export function filterCasings(rows, { query = '', calibreKey = '', multipleOnly = false, sort = 'newest' } = {}) {
     let out = Array.isArray(rows) ? rows : [];
     if (multipleOnly) out = out.filter((r) => r.multiple);
     if (calibreKey && calibreKey !== 'all') {
@@ -214,6 +215,8 @@ export function filterCasings(rows, { query = '', calibreKey = '', multipleOnly 
         const idQ = q.startsWith('#') ? q.slice(1) : q;
         out = out.filter((r) =>
             String(r.id).toLowerCase().includes(idQ)
+            || String(r.lspdOfficer?.name || '').toLowerCase().includes(q)
+            || String(r.lspdOfficer?.rank || '').toLowerCase().includes(q)
             || r.deaths.some((d) =>
                 String(d.caseId || '').toLowerCase().includes(idQ)
                 || String(d.recordKey || '').toLowerCase().includes(idQ)
