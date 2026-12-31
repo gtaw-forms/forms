@@ -34,6 +34,7 @@
 - **The OAuth `faction` object never carries `firstname`** — it only has `characterId`/`characterName`/`rank`/`scriptRank`. Code must not key off `faction.firstname`.
 - **Faction roster records store the character id as the record KEY** (`factions/364/members/<charId>`), not as a field. Always use the key, never `memberData.characterId`.
 - **`gtawCharacterId` of e.g. `50230` may be a UCP **account** id, not a character id** (Sarah Bell's character is `156863`; `50230` is her account).
+- **Casing `bullets[].id`:** 7+ digit numeric IDs are ballistic striation IDs (same ID on multiple bodies = same firearm). Short numeric IDs (≤6 digits — commonly 4-6) recorded when a Law Enforcement Officer recovers/submits the casing are **LEO character IDs**, not striation matches: the same officer ID recurs across unrelated deaths and calibres. The Casings Directory marks these "Officer ID", never counts them as cross-death links and does not flag their calibre differences as mismatches (`utils/casingsDirectory.js` `isOfficerCharacterId`).
 
 ## Observability
 

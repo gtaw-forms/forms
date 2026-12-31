@@ -124,7 +124,7 @@ const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRec
           <span className="morgue-title" style={{ fontSize: 16, fontWeight: 800, color: 'var(--text)' }}>Casings Directory</span>
           <span className="morgue-subtitle" style={{ fontSize: 11, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
             {scopeIsFull
-              ? `${index.rows.length.toLocaleString()} casings · ${index.bodiesWithCasings.toLocaleString()} bodies · ${index.multiDeathCount.toLocaleString()} in multiple deaths`
+              ? `${index.striationCount.toLocaleString()} striation IDs${index.officerIdCount ? ` + ${index.officerIdCount} officer IDs` : ''} · ${index.bodiesWithCasings.toLocaleString()} bodies · ${index.multiDeathCount.toLocaleString()} in multiple deaths`
               : `Newest ${MORGUE_WINDOW_DAYS} days loaded — full history loading`}
           </span>
           <span className="morgue-updated-pill" style={{
@@ -205,7 +205,7 @@ const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRec
 
         <div className="morgue-scan-summary" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 10.5, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
           <span className="morgue-scan-desktop">
-            Showing {filtered.length} of {index.rows.length} striation IDs · grouped by ID, same ID on two bodies = linked · click a row to see linked deaths
+            Showing {filtered.length} of {index.rows.length} entries · grouped by striation ID, same ID on two bodies = linked · click a row to see linked deaths
           </span>
           <span className="morgue-scan-mobile">Same ID on two bodies = linked</span>
         </div>
@@ -295,7 +295,9 @@ const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRec
                 const isOpen = expandedId === row.id;
                 const pillBg = row.multiple ? (row.deathCount >= 3 ? RED : AMBER) : '#1d2a3e';
                 const pillColor = row.multiple ? (row.deathCount >= 3 ? '#fff' : '#1b1304') : '#8ea3b8';
-                const pillText = `${row.deathCount} ${row.deathCount === 1 ? 'death' : 'deaths'}`;
+                const pillText = row.officerId
+                  ? 'Officer ID'
+                  : `${row.deathCount} ${row.deathCount === 1 ? 'death' : 'deaths'}`;
                 return (
                   <div key={row.id}>
                     <div
@@ -314,16 +316,21 @@ const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRec
                         ...(isOpen && row.multiple ? { borderLeft: `3px solid ${AMBER}`, paddingLeft: 9 } : {}),
                       }}
                     >
-                      <span style={{
-                        fontFamily: 'var(--mono)', fontSize: 12.5, fontWeight: 700,
-                        color: row.multiple ? '#f2c66d' : '#e9f0f7', wordBreak: 'break-all',
-                      }}>
+                      <span
+                        title={row.officerId ? 'LEO character ID recorded by the officer who recovered the casing — not a striation fingerprint' : undefined}
+                        style={{
+                          fontFamily: 'var(--mono)', fontSize: 12.5, fontWeight: 700,
+                          color: row.multiple ? '#f2c66d' : row.officerId ? '#c3d3e6' : '#e9f0f7', wordBreak: 'break-all',
+                        }}
+                      >
                         #{row.id}
                       </span>
                       <span
-                        title={row.calibreConflict
-                          ? `Calibre differs across records: ${row.calibreEntries.map(c => c.label).join(' / ')}`
-                          : row.calibre}
+                        title={row.officerId
+                          ? 'Calibre recovered under this officer ID'
+                          : row.calibreConflict
+                            ? `Calibre differs across records: ${row.calibreEntries.map(c => c.label).join(' / ')}`
+                            : row.calibre}
                         style={{
                           justifySelf: 'start', fontSize: 10.5, padding: '2px 8px', borderRadius: 20,
                           background: '#223146', color: row.calibreConflict ? AMBER : '#c3d3e6', whiteSpace: 'nowrap',
@@ -379,7 +386,7 @@ const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRec
                               {shortTOD(d.timeOfDeath)}
                               {d.location ? ` · ${d.location}` : ''}
                               {d.causeOfDeath ? ` · ${d.causeOfDeath}` : ''}
-                              {row.calibreConflict ? ` · ${d.calibreLabels.join(' / ')}` : ''}
+                              {row.calibreConflict || row.officerId ? ` · ${d.calibreLabels.join(' / ')}` : ''}
                               {d.count > 1 ? ` · recovered ×${d.count} on this body` : ''}
                             </span>
                             <button
@@ -393,10 +400,12 @@ const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRec
                           </div>
                         ))}
                         <div style={{ fontSize: 10.5, color: '#8ea3b8' }}>
-                          {row.deathCount === 1
-                            ? 'Recorded on one body only.'
-                            : `Same striation ID recovered across ${row.deathCount} deaths${row.calibreConflict ? ' — calibre differs across records' : ''}.`}
-                          {row.recoveredCount > row.deathCount ? ` Total recoveries: ${row.recoveredCount}.` : ''}
+                          {row.officerId
+                            ? `Short numeric ID (6 digits or fewer) is a Law Enforcement character ID, not a striation match — these casings are not linked as the same firearm. Recorded on ${row.deathCount} ${row.deathCount === 1 ? 'body' : 'bodies'}.`
+                            : row.deathCount === 1
+                              ? 'Recorded on one body only.'
+                              : `Same striation ID recovered across ${row.deathCount} deaths${row.calibreConflict ? ' — calibre differs across records' : ''}.`}
+                          {!row.officerId && row.recoveredCount > row.deathCount ? ` Total recoveries: ${row.recoveredCount}.` : ''}
                         </div>
                       </div>
                     )}
@@ -407,6 +416,11 @@ const CasingsDirectory = ({ records, isLoading, morgueScope, ensureFullMorgueRec
           </div>
         )}
 
+        {!isLoading && index.officerIdCount > 0 && (
+          <div style={{ marginTop: 8, fontSize: 10.5, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
+            {index.officerIdCount} short numeric ID{index.officerIdCount === 1 ? '' : 's'} (6 digits or fewer) {index.officerIdCount === 1 ? 'is' : 'are'} a Law Enforcement character ID ({index.officerIdCasings} casings) — shown as &quot;Officer ID&quot;, not counted as casing links.
+          </div>
+        )}
         {!isLoading && index.noIdCount > 0 && (
           <div style={{ marginTop: 8, fontSize: 10.5, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
             {index.noIdCount} recovered projectile{index.noIdCount === 1 ? '' : 's'} had no striation ID recorded and cannot be linked.

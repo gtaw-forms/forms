@@ -10,6 +10,17 @@
  * Calibre never links records — it is only a display attribute and filter.
  */
 
+/**
+ * Short numeric IDs (<= 6 digits) are GTA World Law Enforcement character IDs
+ * recorded when an officer submits/recovers the casing — NOT ballistic
+ * striation fingerprints. They must never be treated as cross-death links
+ * (the same officer ID recurs across many unrelated deaths and calibres).
+ * Real striation IDs observed in the morgue data are 7-9+ digits.
+ */
+export function isOfficerCharacterId(id) {
+    return /^\d{1,6}$/.test(String(id ?? '').trim());
+}
+
 const normalizeCalibreKey = (value) => String(value ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 
 const displayCalibre = (value) => {
@@ -142,14 +153,18 @@ export function buildCasingsIndex(records) {
             .sort(compareDeathNewest);
 
         const deathCount = deaths.length;
+        const officerId = isOfficerCharacterId(entry.id);
         rows.push({
             id: entry.id,
+            officerId,
             calibre: calibreEntries[0]?.label || 'Unknown',
             calibreEntries,
-            calibreConflict: calibreEntries.length > 1,
+            // Calibre variation is expected on officer-ID entries (different
+            // recoveries under the same officer), not a data mismatch.
+            calibreConflict: !officerId && calibreEntries.length > 1,
             deaths,
             deathCount,
-            multiple: deathCount >= 2,
+            multiple: !officerId && deathCount >= 2,
             recoveredCount,
             latestIso,
             latestCaseNum,
@@ -163,6 +178,9 @@ export function buildCasingsIndex(records) {
         casingsWithId: rows.reduce((sum, r) => sum + r.recoveredCount, 0),
         noIdCount,
         bodiesWithCasings,
+        striationCount: rows.filter((r) => !r.officerId).length,
+        officerIdCount: rows.filter((r) => r.officerId).length,
+        officerIdCasings: rows.filter((r) => r.officerId).reduce((sum, r) => sum + r.recoveredCount, 0),
         multiDeathCount: rows.filter((r) => r.multiple).length,
     };
 }
@@ -205,13 +223,15 @@ export function filterCasings(rows, { query = '', calibreKey = '', multipleOnly 
     const sorted = [...out];
     if (sort === 'newest') {
         sorted.sort((a, b) =>
-            String(b.latestIso || '').localeCompare(String(a.latestIso || ''))
+            (Number(!!a.officerId) - Number(!!b.officerId))
+            || String(b.latestIso || '').localeCompare(String(a.latestIso || ''))
             || (b.latestCaseNum - a.latestCaseNum)
             || (b.latestUpdated - a.latestUpdated)
             || String(b.id).localeCompare(String(a.id)));
     } else {
         sorted.sort((a, b) =>
-            (Number(b.multiple) - Number(a.multiple))
+            (Number(!!a.officerId) - Number(!!b.officerId))
+            || (Number(b.multiple) - Number(a.multiple))
             || (b.deathCount - a.deathCount)
             || String(b.latestIso || '').localeCompare(String(a.latestIso || ''))
             || (b.latestCaseNum - a.latestCaseNum)
