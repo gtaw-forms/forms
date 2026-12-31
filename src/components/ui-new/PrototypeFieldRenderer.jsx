@@ -356,7 +356,7 @@ const PrototypeFieldRenderer = ({
           ? { value: opt.value, label: opt.label ?? opt.value }
           : { value: opt, label: String(opt) }));
         return (
-          <div className={`field${field.layout === 'full' || !field.layout ? ' full' : ''}`}>
+          <div className={`field segmented-field${field.layout === 'full' || !field.layout ? ' full' : ''}`}>
             <label>{field.label}</label>
             <div className="segmented-control" role="radiogroup" aria-label={field.label}>
               {opts.map(opt => {

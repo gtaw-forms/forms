@@ -68,6 +68,24 @@ describe('summarizeSection', () => {
         expect(out.length).toBeLessThanOrEqual(43);
         expect(out.endsWith('…')).toBe(true);
     });
+
+    it('summarizes Report Details objects as officer names (no [object Object])', () => {
+        const fields = [
+            { type: 'checkbox', name: 'ReportRequested', label: 'Report Requested?', associatedInputField: { name: 'requestingOfficer' } },
+            { type: 'multi_officer', name: 'additionalRecipients', label: 'Additional Officers' },
+            { type: 'body_tampered', name: 'bodyTampered', label: 'Body Tampered', associatedInputField: { name: 'bodyTamperedReason' } },
+        ];
+        const out = summarizeSection(fields, {
+            ReportRequested: true,
+            requestingOfficer: 'Felix Guillen',
+            department: 'lssd',
+            additionalRecipients: [{ officer: 'Blair Bennett', department: 'lssd' }, { officer: '', department: '' }],
+            bodyTampered: true,
+            bodyTamperedReason: 'looted',
+        });
+        expect(out).not.toContain('[object Object]');
+        expect(out).toBe('Report Requested · Felix Guillen · LSSD · Additional Officers: Blair Bennett · Body Tampered · looted');
+    });
 });
 
 describe('countSectionFields', () => {

@@ -50,7 +50,16 @@ export function summarizeSection(fields, values) {
         const raw = values?.[field.name];
         const label = field.label || field.name;
         if (field.type === 'checkbox' || field.type === 'body_tampered') {
-            if (raw) parts.push(label.replace(/\?$/, ''));
+            if (!raw) continue;
+            parts.push(label.replace(/\?$/, ''));
+            const assocKey = field.associatedInputField?.name
+                || (field.type === 'body_tampered' ? `${field.name || 'bodyTampered'}Reason` : null);
+            const assocText = assocKey ? String(values?.[assocKey] ?? '').trim().replace(/\s+/g, ' ') : '';
+            if (assocText) parts.push(assocText.length > 42 ? `${assocText.slice(0, 42)}…` : assocText);
+            if (field.name === 'ReportRequested') {
+                const dept = String(values?.department ?? '').trim();
+                if (dept) parts.push(dept.toUpperCase());
+            }
             continue;
         }
         if (field.type === 'image') {
@@ -59,7 +68,14 @@ export function summarizeSection(fields, values) {
             continue;
         }
         if (Array.isArray(raw)) {
-            const items = raw.map((v) => String(v ?? '').trim()).filter(Boolean);
+            // Arrays may hold objects (e.g. multi_officer rows { officer, department })
+            // — render their display field instead of \`[object Object]\`.
+            const items = raw.map((v) => {
+                if (v && typeof v === 'object') {
+                    return String(v.officer ?? v.name ?? v.label ?? '').trim();
+                }
+                return String(v ?? '').trim();
+            }).filter(Boolean);
             if (items.length) parts.push(`${label}: ${items.join(', ')}`);
             continue;
         }
@@ -74,7 +90,7 @@ export function summarizeSection(fields, values) {
         parts.push(short);
         if (parts.length >= 4) break;
     }
-    return parts.slice(0, 5).join(' · ');
+    return parts.slice(0, 6).join(' · ');
 }
 
 /** Count fillable fields in a group (checkbox/info/section excluded, matching footer progress). */
