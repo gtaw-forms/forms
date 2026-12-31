@@ -94,3 +94,14 @@ export const evaluateFieldVisibility = (field, formValues) => {
     return evaluateCondition(field.showIf);
   }
 };
+
+/**
+ * The Coroner Report's Requesting Department lives inside the ReportRequested
+ * compound control (`formValues.department`), not as a standalone form field.
+ * It is required whenever a form contains the ReportRequested checkbox.
+ */
+export const isRequestingDepartmentRequired = (fields) =>
+  Array.isArray(fields) && fields.some((f) => f && f.name === 'ReportRequested');
+
+export const isRequestingDepartmentMissing = (fields, formValues) =>
+  isRequestingDepartmentRequired(fields) && !String(formValues?.department ?? '').trim();

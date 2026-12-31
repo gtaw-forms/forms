@@ -788,7 +788,34 @@ export const DataProvider = ({ children }) => {
         }
     
         if (isDevAuthBypassEnabled() && !auth.currentUser) {
-            console.warn('[DataContext] Dev auth bypass — skipping remote data fetch (local cache only)');
+            // Dev-only bypass: no Firebase user, so RTDB reads would be denied.
+            // Pull the missing segments from the Vite dev middleware
+            // (/dev-rtdb/<node>, localhost only, read-only whitelist) — this
+            // also honours staging mode (resolveFormsPath → forms_staging).
+            console.warn('[DataContext] Dev auth bypass — fetching missing segments via /dev-rtdb dev proxy');
+            if (segmentsToFetch.length > 0) {
+                try {
+                    const results = await Promise.allSettled(segmentsToFetch.map(async (segment) => {
+                        const res = await fetch(`/dev-rtdb/${resolveFormsPath(segment)}`);
+                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                        return { segment, data: await res.json() };
+                    }));
+                    const fetchedData = {};
+                    for (const result of results) {
+                        if (result.status === 'fulfilled' && result.value.data != null) {
+                            fetchedData[result.value.segment] = result.value.data;
+                        } else if (result.status === 'rejected') {
+                            console.warn('[DataContext] Dev bypass segment fetch failed:', result.reason?.message || result.reason);
+                        }
+                    }
+                    if (Object.keys(fetchedData).length > 0) {
+                        updateStateWithData(fetchedData);
+                        dataCache.current = { ...dataCache.current, ...fetchedData };
+                    }
+                } catch (err) {
+                    console.warn('[DataContext] Dev bypass fetch failed:', err?.message || err);
+                }
+            }
             setDataLoaded(true);
             setIsLoadingData(false);
             return;

@@ -4,7 +4,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useModal } from '../../contexts/ModalProvider';
 import { useNotification } from '../../contexts/NotificationContext';
 import useGtaWorldAuth from '../../hooks/useGtaWorldAuth';
-import { evaluateFieldVisibility } from '../../utils/formValidation';
+import { evaluateFieldVisibility, isRequestingDepartmentMissing } from '../../utils/formValidation';
 import { findStaticAgency, isPortalAgency, portalLoginUrl } from '../../utils/bbcodeHelpers';
 import { resolveEmployeeCredentials } from '../../utils/identityUtils';
 import { oocFromParsedName } from '../../utils/doePlaceholders';
@@ -28,6 +28,7 @@ import PrototypeFieldRenderer from './PrototypeFieldRenderer';
 import MorgueBrowser from './MorgueBrowser';
 import CasingsDirectory from './CasingsDirectory';
 import { isMaintainerSession, getMaintainerEnvValue } from '../../utils/maintainerGate';
+import { groupFieldsIntoSections, summarizeSection, countSectionFields } from '../../utils/formSections';
 import LeoView from '../migration-ui/LeoView';
 import { useLeoReports } from '../migration-ui/useLeoReports';
 import LspdGuideModal from '../migration-ui/LspdGuideModal';
@@ -213,16 +214,20 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
   // Maintainer-only surfaces (Casings Directory): explicit allowlist from
   // VITE_MAINTAINER_IDS (root .env), matched against UCP username / uid / email.
   const { user: authUser, claims: authClaims } = useAuth();
-  const isMaintainer = useMemo(() => isMaintainerSession({
+  const isMaintainer = useMemo(() => isDevAuthBypassEnabled() || isMaintainerSession({
     envValue: getMaintainerEnvValue(),
     claims: authClaims,
     firebaseUser: authUser,
     oauthUser: realUser,
   }), [authClaims, authUser, realUser]);
-  // Never leave a non-maintainer parked on the gated view (e.g. after logout).
+  // Casings Directory is visible to PHMC staff (isPhmcMember: PHMC faction
+  // employees + elevated GTAW staff / Google admins), with the explicit
+  // maintainer allowlist + localhost dev bypass kept as a fallback.
+  const canViewCasings = realIsPhmcMember || isMaintainer;
+  // Never leave a non-PHMC session parked on the gated view (e.g. after logout).
   useEffect(() => {
-    if (activeView === 'casings' && !isMaintainer) setActiveView('morgue');
-  }, [activeView, isMaintainer]);
+    if (activeView === 'casings' && !canViewCasings) setActiveView('morgue');
+  }, [activeView, canViewCasings]);
 
   // ── Initial auth check — show loader until auth is fully resolved ──
   const [authChecking, setAuthChecking] = useState(true);
@@ -772,6 +777,9 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
       const deathVal = deathFields.reduce((v, f) => v || formValues[f], '');
       if (!deathVal || !String(deathVal).trim()) missing.push('cause of death');
     }
+    if (isRequestingDepartmentMissing(activeForm?.fields, formValues)) {
+      missing.push('Requesting Department');
+    }
     if (missing.length > 0) {
       showNotification('Fill in ' + missing.join(' and ') + ' before saving.', 'warning');
       return;
@@ -1030,6 +1038,16 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
     const p = new URLSearchParams(window.location.search);
     return p.get('staging') === '1' || localStorage.getItem('phmc_staging') === 'true';
   });
+  // Collapsible form sections (keyed "<formKey>:<sectionKey>").
+  const [collapsedSections, setCollapsedSections] = useState(() => new Set());
+  useEffect(() => { setCollapsedSections(new Set()); }, [selectedForm?.firebaseKey]);
+  const toggleSection = useCallback((key) => {
+    setCollapsedSections(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+  }, []);
   // ── Misc modals ──
   const [showAssignedAutopsies, setShowAssignedAutopsies] = useState(false);
   // ── Autopsy duty warning (LFM ruling — re-opened on every autopsy visit) ──
@@ -1853,13 +1871,17 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                     <div><div className="misc-title">Coroners Reports Guide</div><div className="misc-sub">Scene handling &amp; paperwork basics</div></div>
                     <div className="arrow">›</div>
                   </div>
-                  <div className="misc-group-label">Administration</div>
-                  <div className="misc-item admin"
-                    onClick={() => { closeMobilePanel(); navigateTo('/admin'); }}>
-                    <div className="misc-icon"><i className="fas fa-shield-alt" /></div>
-                    <div><div className="misc-title">Admin Panel</div><div className="misc-sub">User management, form config</div></div>
-                    <div className="arrow">›</div>
-                  </div>
+                  {isPhmcMember && (
+                    <>
+                      <div className="misc-group-label">Administration</div>
+                      <div className="misc-item admin"
+                        onClick={() => { closeMobilePanel(); navigateTo('/admin'); }}>
+                        <div className="misc-icon"><i className="fas fa-shield-alt" /></div>
+                        <div><div className="misc-title">Admin Panel</div><div className="misc-sub">User management, form config</div></div>
+                        <div className="arrow">›</div>
+                      </div>
+                    </>
+                  )}
 
     </>
   );
@@ -1921,10 +1943,10 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                     className={`form-item${activeView === 'leo' ? ' active' : ''}`}>
                     <span className="dot" />LEO Reports
                   </div>
-                  {isMaintainer && (
+                  {canViewCasings && (
                     <div onClick={() => { setActiveView('casings'); setSelectedForm(null); setFormValues({}); setMobileNavOpen(false); }}
                       className={`form-item${activeView === 'casings' ? ' active' : ''}`}
-                      title="Website Developer / Maintainer only">
+                      title="PHMC staff only">
                       <span className="dot" />Casings Directory
                     </div>
                   )}
@@ -2144,7 +2166,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
           {/* ─── MAIN CONTENT ─── */}
           <div className="main-content" key={activeView === 'casings' ? 'casings' : activeView === 'morgue' ? 'morgue' : activeView === 'leo' ? 'leo' : activeForm?.firebaseKey || 'empty'}>
             {activeView === 'casings' ? (
-              isMaintainer ? (
+              canViewCasings ? (
                 <CasingsDirectory
                   records={morgueRecords || []}
                   isLoading={morgueLoading || isLoadingData}
@@ -2224,9 +2246,13 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                       </button>
                     </div>
                   )}
-                  <div className="field-grid">
-                    {(activeForm.fields || []).filter(f => evaluateFieldVisibility(f, formValues)).map(field => (
-                      <div key={field.name} className={!field.layout || field.layout === 'full' ? 'full' : ''} style={{ display: 'contents' }}>
+                  {(() => {
+                    const visibleFields = (activeForm.fields || []).filter(f => evaluateFieldVisibility(f, formValues));
+                    const groups = groupFieldsIntoSections(visibleFields);
+                    const hasSectionHeaders = groups.some(g => g.header);
+                    const sectionCountTypes = fillableTypes.includes('image') ? fillableTypes : [...fillableTypes, 'image'];
+                    const renderField = (field, idx) => (
+                      <div key={field.id || field.name || `f-${idx}`} className={!field.layout || field.layout === 'full' ? 'full' : ''} style={{ display: 'contents' }}>
                         <PrototypeFieldRenderer field={field} value={formValues[field.name]} onChange={val => handleChange(field.name, val)} allValues={formValues} onFieldChange={handleChange}
                           factionsData={factionsData}
                           morgueRecords={morgueRecords}
@@ -2244,8 +2270,59 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                           openImagePreview={openImagePreview}
                         />
                       </div>
-                    ))}
-                  </div>
+                    );
+                    if (!hasSectionHeaders) {
+                      return (
+                        <div className="field-grid">
+                          {groups.flatMap((g, gi) => g.fields.map((f, fi) => renderField(f, `${gi}-${fi}`)))}
+                        </div>
+                      );
+                    }
+                    let sectionNumber = 0;
+                    return groups.map((group) => {
+                      if (!group.header) {
+                        return (
+                          <div key={group.key} className="field-grid">
+                            {group.fields.map((f, fi) => renderField(f, fi))}
+                          </div>
+                        );
+                      }
+                      sectionNumber += 1;
+                      const storageKey = `${activeForm.firebaseKey || 'form'}:${group.key}`;
+                      const collapsed = collapsedSections.has(storageKey);
+                      const total = countSectionFields(group.fields, sectionCountTypes);
+                      const filled = group.fields.filter(f => {
+                        if (!f?.name || !sectionCountTypes.includes(f.type) || f.type === 'checkbox' || f.type === 'body_tampered') return false;
+                        const v = formValues[f.name];
+                        if (Array.isArray(v)) return v.some(x => x !== '' && x != null);
+                        if (typeof v === 'object' && v !== null) return Object.values(v).some(Boolean);
+                        return !!(v && String(v).trim());
+                      }).length;
+                      const complete = total > 0 && filled === total;
+                      const summary = collapsed ? summarizeSection(group.fields, formValues) : '';
+                      const iconClass = group.header.icon ? String(group.header.icon).replace(/^fas\s+/, '') : '';
+                      return (
+                        <section key={group.key} className={`form-section-card${collapsed ? ' collapsed' : ''}${complete ? ' complete' : ''}`}>
+                          <button type="button" className="form-section-head" aria-expanded={!collapsed} onClick={() => toggleSection(storageKey)}>
+                            <span className="form-section-num">{complete ? <i className="fas fa-check" style={{ fontSize: 10 }} /> : sectionNumber}</span>
+                            {iconClass && <i className={`fas ${iconClass} form-section-ico`} />}
+                            <span className="form-section-title">{group.header.label}</span>
+                            {total > 0 && <span className="form-section-meta">{filled}/{total}</span>}
+                            <i className="fas fa-chevron-down form-section-chev" />
+                          </button>
+                          {collapsed ? (
+                            summary ? <div className="form-section-summary">{summary}</div> : null
+                          ) : (
+                            <div className="form-section-body">
+                              <div className="field-grid">
+                                {group.fields.map((f, fi) => renderField(f, fi))}
+                              </div>
+                            </div>
+                          )}
+                        </section>
+                      );
+                    });
+                  })()}
                 </div>
                 <footer className="form-footer" aria-label="Form actions">
                   <div className="form-footer-progress">
@@ -2381,9 +2458,11 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                 {isDeployTracked && !panelCollapsedNow && (
                   <div className={`bbcode-status-row ${formConsent ? 'auto' : 'manual'}`}>
                     <i className={`fas ${formConsent ? 'fa-robot' : 'fa-hand-pointer'}`} />
-                    <strong>{formConsent ? 'Auto-deploy on' : 'Manual mode'}</strong>
-                    <span className="bbcode-status-text">
-                      {formConsent ? '— Save & Queue does everything' : '— save, copy, post yourself'}
+                    <span className="bbcode-status-copy">
+                      <strong>{formConsent ? 'Auto-deploy on' : 'Manual mode'}</strong>
+                      <span className="bbcode-status-text">
+                        {formConsent ? 'Save & Queue does everything' : 'save, copy, post yourself'}
+                      </span>
                     </span>
                   </div>
                 )}
@@ -2412,7 +2491,7 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                   </div>
                 )}
                 {!panelCollapsedNow && (
-                <pre className="bbcode-pre" style={{ maxHeight: showBBCode ? '220px' : '60px' }}>
+                <pre className="bbcode-pre" style={{ maxHeight: showBBCode ? '220px' : 'none' }}>
                   {showBBCode && generatedBBCode
                     ? generatedBBCode
                     : 'Select a form, fill it out, and click "Generate BBCode" to preview it here.'}
@@ -2565,8 +2644,10 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
               {isDeployTracked && (
                 <div className={`bbcode-status-row ${formConsent ? 'auto' : 'manual'}`}>
                   <i className={`fas ${formConsent ? 'fa-robot' : 'fa-hand-pointer'}`} />
-                  <strong>{formConsent ? 'Auto-deploy on' : 'Manual mode'}</strong>
-                  <span>{formConsent ? '— Save & Queue does everything' : '— save, copy, post yourself'}</span>
+                  <span className="bbcode-status-copy">
+                    <strong>{formConsent ? 'Auto-deploy on' : 'Manual mode'}</strong>
+                    <span className="bbcode-status-text">{formConsent ? 'Save & Queue does everything' : 'save, copy, post yourself'}</span>
+                  </span>
                 </div>
               )}
               {bbcodeToolsVisible && (

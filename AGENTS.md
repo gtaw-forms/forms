@@ -40,10 +40,11 @@
 
 - **Sentry (errors/breadcrumbs, authoritative)** — web-app only, inited in `src/index.jsx`. Details in CLAUDE.md. (LaunchDarkly Observability removed 2026-12-01.)
 
-## Maintainer-only UI (Casings Directory)
+## PHMC staff-only UI (Casings Directory + Administration)
 
-- **Casings Directory** (sidebar under LEO Access) is visible only to the Website Developer/Maintainer via the root `.env` allowlist **`VITE_MAINTAINER_IDS`** — comma-separated GTA World UCP usernames, Firebase UIDs (`gtaw:<accountId>`) or emails; empty/unset = hidden for everyone (`src/utils/maintainerGate.js`, fail-closed). Root `.env` is gitignored and Vite bakes `VITE_*` at build time, so rebuild/restart the dev server after changing it.
-- It is the **only UI surface that renders casing striation IDs/calibres unredacted** (record cards/BBCode stay redacted). The gate is UI-only: the morgue payload already carries `bullets[]` to signed-in clients; a data-level lock needs a server change.
+- **Casings Directory** (sidebar under LEO Access) is visible to **PHMC staff** (`isPhmcMember`: PHMC faction employees + elevated GTAW staff / Google admins). The explicit maintainer allowlist **`VITE_MAINTAINER_IDS`** (root `.env`, gitignored; comma-separated UCP usernames / `gtaw:<accountId>` uids / emails, see `src/utils/maintainerGate.js`) and the localhost dev bypass remain as a fallback so the Website Developer/Maintainer keeps access. Non-staff sessions are redirected off the view. Root `.env` is baked by Vite at build time, so rebuild/restart the dev server after changing it.
+- The **Administration** group in the sidebar and the right-rail Misc panel is hidden unless `isPhmcMember` (PHMC staff); non-employees only see public forms + Morgue Records/LEO Reports.
+- The Casings Directory is the **only UI surface that renders casing striation IDs/calibres unredacted** (record cards/BBCode stay redacted). The gate is UI-only: the morgue payload already carries `bullets[]` to signed-in clients; a data-level lock needs a server change.
 
 ## Recurring gotchas
 

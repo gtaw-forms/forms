@@ -243,17 +243,17 @@ const PrototypeFieldRenderer = ({
         </div>
       );
 
-    /* ─── Information state ─── */
+    /* ─── Information state (quiet hint line, not a full-width alert box) ─── */
     case 'information_state': {
-      const infoStyle = field.infoType === 'Warning'
-        ? { border: '1px solid var(--amber)', background: 'var(--amber-dim)', color: 'var(--amber)' }
-        : field.infoType === 'Danger'
-        ? { border: '1px solid var(--danger)', background: 'var(--danger-dim)', color: 'var(--danger)' }
-        : { border: '1px solid var(--teal)', background: 'var(--teal-dim)', color: 'var(--teal)' };
+      const isWarning = field.infoType === 'Warning';
+      const isDanger = field.infoType === 'Danger';
+      const color = isDanger ? 'var(--danger)' : isWarning ? 'var(--amber)' : 'var(--text-muted)';
+      const icon = isDanger ? 'fa-circle-exclamation' : isWarning ? 'fa-triangle-exclamation' : 'fa-circle-info';
       return (
         <div className="field full">
-          <div style={{ borderRadius: 7, padding: '9px 12px', fontSize: 12.5, whiteSpace: 'pre-wrap', ...infoStyle }}>
-            {field.content}
+          <div className={`field-quiet-hint${isWarning ? ' is-warning' : ''}${isDanger ? ' is-danger' : ''}`} style={{ color }}>
+            <i className={`fas ${icon}`} aria-hidden="true" />
+            <span>{field.content || field.label}</span>
           </div>
         </div>
       );
@@ -350,7 +350,34 @@ const PrototypeFieldRenderer = ({
     }
 
     /* ─── Radio ─── */
-    case 'radio':
+    case 'radio': {
+      if (field.variant === 'segmented') {
+        const opts = (field.options || []).map(opt => (typeof opt === 'object' && opt !== null
+          ? { value: opt.value, label: opt.label ?? opt.value }
+          : { value: opt, label: String(opt) }));
+        return (
+          <div className={`field${field.layout === 'full' || !field.layout ? ' full' : ''}`}>
+            <label>{field.label}</label>
+            <div className="segmented-control" role="radiogroup" aria-label={field.label}>
+              {opts.map(opt => {
+                const active = String(value ?? '') === String(opt.value ?? '');
+                return (
+                  <button
+                    key={String(opt.value)}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={`segmented-opt${active ? ' active' : ''}`}
+                    onClick={() => onChange(opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      }
       return (
         <div className="field">
           <label>{field.label}</label>
@@ -374,6 +401,7 @@ const PrototypeFieldRenderer = ({
           </div>
         </div>
       );
+    }
 
     /* ─── Textarea ─── */
     case 'textarea': {
@@ -462,11 +490,14 @@ const PrototypeFieldRenderer = ({
               />
               <select value={allValues?.department || ''}
                 onChange={e => onFieldChange('department', e.target.value)}
+                aria-label="Requesting Department (required)"
+                aria-required="true"
+                title="Requesting Department — required"
                 style={{
                   flex: '1 1 260px', background: 'var(--bg-surface)', border: '1px solid var(--border)',
                   color: 'var(--text)', borderRadius: 8, padding: '10px 12px', fontSize: 13,
                 }}>
-                <option value="">— Requesting Department —</option>
+                <option value="">— Requesting Department * —</option>
                 {deptOptions.map(d => <option key={d.value} value={d.value}>{d.label}</option>)}
               </select>
             </div>
@@ -516,16 +547,12 @@ const PrototypeFieldRenderer = ({
       const btReasonVal = allValues?.[btReasonKey] || '';
       const btReasonType = field.associatedInputField?.type || 'input';
       const btPlaceholder = field.associatedInputField?.placeholder || field.placeholder || 'Describe what was tampered with...';
-      const btInfoStyle = field.infoType === 'Warning'
-        ? { border: '1px solid var(--amber)', background: 'var(--amber-dim)', color: 'var(--amber)' }
-        : field.infoType === 'Danger'
-        ? { border: '1px solid var(--danger)', background: 'var(--danger-dim)', color: 'var(--danger)' }
-        : { border: '1px solid var(--teal)', background: 'var(--teal-dim)', color: 'var(--teal)' };
       return (
         <div className="field full">
           {field.info && (
-            <div style={{ borderRadius: 7, padding: '9px 12px', fontSize: 12.5, whiteSpace: 'pre-wrap', ...btInfoStyle }}>
-              {field.info}
+            <div className="field-quiet-hint" style={{ color: 'var(--text-muted)' }}>
+              <i className="fas fa-circle-info" aria-hidden="true" />
+              <span>{field.info}</span>
             </div>
           )}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -557,25 +584,28 @@ const PrototypeFieldRenderer = ({
     case 'image':
       return (
         <div className="field full">
-          <label>{field.label}</label>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+            <label>{field.label}</label>
+            {field.name === 'scenePhotosBBCode' && (
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 11.5, fontWeight: 400, color: 'var(--text-muted)', margin: 0 }}>
+                <input type="checkbox"
+                  checked={!!allValues.scenePhotosBBCode_missing_bug}
+                  onChange={e => onFieldChange('scenePhotosBBCode_missing_bug', e.target.checked)}
+                  style={{ width: 14, height: 14, margin: 0 }} />
+                Body photo missing due to a bug
+              </label>
+            )}
+          </div>
           {field.name === 'scenePhotosBBCode' && (
-            <div style={{ borderRadius: 7, padding: '9px 12px', fontSize: 12.5, lineHeight: 1.5, marginBottom: 10, border: '1px solid var(--amber)', background: 'var(--amber-dim)', color: 'var(--text)' }}>
-              <strong>Scene photos must show the body — nothing else.</strong> Do not upload scenery, vehicles, crowds, or unrelated images. If you have no photo of the body, tick the checkbox below instead of uploading something else.
+            <div className="field-quiet-hint is-warning" style={{ color: 'var(--amber)' }}>
+              <i className="fas fa-triangle-exclamation" aria-hidden="true" />
+              <span><strong>Body photos only</strong> — no scenery, vehicles or unrelated images.</span>
             </div>
           )}
           {field.name === 'additionalPhotos' && (
-            <div style={{ borderRadius: 7, padding: '9px 12px', fontSize: 12.5, lineHeight: 1.5, marginBottom: 10, border: '1px solid var(--amber)', background: 'var(--amber-dim)', color: 'var(--text)' }}>
-              <strong>This must be a screenshot of the in-game morgue — nothing else.</strong> Open the morgue in game, take a screenshot of it, and upload it here.
-            </div>
-          )}
-          {field.name === 'scenePhotosBBCode' && (
-            <div style={{ marginBottom: 10 }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 12.5, color: 'var(--text-muted)' }}>
-                <input type="checkbox"
-                  checked={!!allValues.scenePhotosBBCode_missing_bug}
-                  onChange={e => onFieldChange('scenePhotosBBCode_missing_bug', e.target.checked)} />
-                Scene Photos missing due to a bug (no body photo to upload)
-              </label>
+            <div className="field-quiet-hint is-warning" style={{ color: 'var(--amber)' }}>
+              <i className="fas fa-triangle-exclamation" aria-hidden="true" />
+              <span><strong>In-game morgue screenshot only.</strong> Open the morgue in game, screenshot it, and upload it here.</span>
             </div>
           )}
           <ImageUploader

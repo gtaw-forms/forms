@@ -25,16 +25,18 @@ export function isLocalDevHost() {
 export function isDevAuthBypassEnabled() {
     try {
         if (!isLocalDevHost()) return false;
-        if (import.meta.env?.VITE_DEV_BYPASS_AUTH === '1') return true;
         const param = new URLSearchParams(window.location.search).get('dev');
-        if (param === '1') {
-            try { localStorage.setItem(BYPASS_KEY, '1'); } catch { /* ignore */ }
-            return true;
-        }
+        // ?dev=0 always wins (even when VITE_DEV_BYPASS_AUTH=1 is set) so the
+        // real login/OAuth flow can still be tested locally.
         if (param === '0') {
             try { localStorage.removeItem(BYPASS_KEY); } catch { /* ignore */ }
             return false;
         }
+        if (param === '1') {
+            try { localStorage.setItem(BYPASS_KEY, '1'); } catch { /* ignore */ }
+            return true;
+        }
+        if (import.meta.env?.VITE_DEV_BYPASS_AUTH === '1') return true;
         return localStorage.getItem(BYPASS_KEY) === '1';
     } catch {
         return false;

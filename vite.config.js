@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react';
 import { execSync } from 'child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
 
 let gitSha = 'unknown';
 try {
@@ -35,6 +36,65 @@ function readBotMorgueKey() {
   }
 }
 
+// ── Localhost auth-bypass data proxy (dev server only) ────────────────────
+// The `?dev=1` / VITE_DEV_BYPASS_AUTH=1 bypass skips the login wall, but without
+// a Firebase user the RTDB root read (`auth != null`) fails. This middleware
+// reads a small whitelist of read-only nodes with the local admin key so the
+// bypass session gets real forms / select options / rosters. It only runs in
+// the Vite dev server (never in a build) and only binds localhost.
+const DEV_RTDB_ROOTS = new Set(['forms', 'forms_staging', 'selectOptions', 'factions', 'agencies', 'lscc', 'verified_admins', 'appMetadata']);
+function devRtdbProxy() {
+  let dbPromise = null;
+  const getDb = () => {
+    if (!dbPromise) {
+      dbPromise = (async () => {
+        const keyPath = resolve(process.cwd(), 'firebase-admin-key.json');
+        if (!existsSync(keyPath)) throw new Error('firebase-admin-key.json not found — dev RTDB proxy unavailable');
+        const req = createRequire(resolve(process.cwd(), 'functions/package.json'));
+        const { initializeApp, cert, getApps } = req('firebase-admin/app');
+        const { getDatabase } = req('firebase-admin/database');
+        const key = JSON.parse(readFileSync(keyPath, 'utf8'));
+        const app = getApps().find((a) => a.name === 'dev-rtdb-proxy')
+          || initializeApp({
+            credential: cert(key),
+            databaseURL: 'https://gtaw-forms-default-rtdb.europe-west1.firebasedatabase.app',
+          }, 'dev-rtdb-proxy');
+        return getDatabase(app);
+      })();
+    }
+    return dbPromise;
+  };
+  return {
+    name: 'phmc-dev-rtdb-proxy',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        const url = req.url || '';
+        if (!url.startsWith('/dev-rtdb/')) return next();
+        try {
+          const nodePath = decodeURIComponent(url.slice('/dev-rtdb/'.length).split('?')[0]).replace(/^\/+|\/+$/g, '');
+          const root = nodePath.split('/')[0];
+          if (!nodePath || !DEV_RTDB_ROOTS.has(root) || !/^[A-Za-z0-9_]+(?:\/[A-Za-z0-9_-]+)*$/.test(nodePath)) {
+            res.statusCode = 403;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ error: 'Path not allowed' }));
+            return;
+          }
+          const db = await getDb();
+          const snap = await db.ref(nodePath).once('value');
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify(snap.exists() ? snap.val() : null));
+        } catch (err) {
+          res.statusCode = 500;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: err?.message || 'dev RTDB proxy failed' }));
+        }
+      });
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const devMorgueKey = String(env.PHMC_MORGUE_API_KEY || '').trim() || readBotMorgueKey();
@@ -54,7 +114,7 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), sentryVitePlugin({
       org: "phmc-gtaw",
       project: "javascript-react"
-    })],
+    }), devRtdbProxy()],
     build: {
       outDir: 'build',
       sourcemap: 'hidden',
