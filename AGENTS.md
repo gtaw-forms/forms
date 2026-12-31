@@ -39,6 +39,11 @@
 
 - **Sentry (errors/breadcrumbs, authoritative)** — web-app only, inited in `src/index.jsx`. Details in CLAUDE.md. (LaunchDarkly Observability removed 2026-12-01.)
 
+## Maintainer-only UI (Casings Directory)
+
+- **Casings Directory** (sidebar under LEO Access) is visible only to the Website Developer/Maintainer via the root `.env` allowlist **`VITE_MAINTAINER_IDS`** — comma-separated GTA World UCP usernames, Firebase UIDs (`gtaw:<accountId>`) or emails; empty/unset = hidden for everyone (`src/utils/maintainerGate.js`, fail-closed). Root `.env` is gitignored and Vite bakes `VITE_*` at build time, so rebuild/restart the dev server after changing it.
+- It is the **only UI surface that renders casing striation IDs/calibres unredacted** (record cards/BBCode stay redacted). The gate is UI-only: the morgue payload already carries `bullets[]` to signed-in clients; a data-level lock needs a server change.
+
 ## Recurring gotchas
 
 - **morgue-api client IPs:** forwarded headers (`X-Real-IP`/`X-Forwarded-For`) are trusted **only** from loopback/nginx (`MORGUE_API_TRUSTED_PROXIES` otherwise); a direct caller sending either is banned as `SPOOF-forwarded-header`. Never take the leftmost XFF hop — `discord-bot/services/clientIp.js` owns this. Public morgue-api traffic is port 80 → nginx → `127.0.0.1:3001`; 3001 itself is firewalled off the internet (tailnet + loopback only). See `docs/morgue-api-ip-spoofing-2026-10-24.md`.

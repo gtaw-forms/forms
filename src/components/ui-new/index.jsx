@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useData } from '../../contexts/DataContext';
+import { useAuth } from '../../contexts/AuthContext';
 import { useModal } from '../../contexts/ModalProvider';
 import { useNotification } from '../../contexts/NotificationContext';
 import useGtaWorldAuth from '../../hooks/useGtaWorldAuth';
@@ -25,6 +26,8 @@ import AuditStatusChip from './AuditStatusChip';
 import MapModal from '../Modals/MapModal';
 import PrototypeFieldRenderer from './PrototypeFieldRenderer';
 import MorgueBrowser from './MorgueBrowser';
+import CasingsDirectory from './CasingsDirectory';
+import { isMaintainerSession, getMaintainerEnvValue } from '../../utils/maintainerGate';
 import LeoView from '../migration-ui/LeoView';
 import { useLeoReports } from '../migration-ui/useLeoReports';
 import LspdGuideModal from '../migration-ui/LspdGuideModal';
@@ -207,6 +210,19 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
 
   const { formsData, morgueRecords, isLoadingData, morgueLoading, morgueScope, loadMorgueRecords, ensureFullMorgueRecords, factionsData, agencyDataStore, selectOptions: dataContextSelectOptions, factionListData } = useData();
   const { user: realUser, isAuthenticated: realIsAuthenticated, characterName, swappableCharacters, factionData, isPhmcMember: realIsPhmcMember, accessLevel: realAccessLevel, logout, swapCharacter, canSwapCharacters, isLoading: authLoading, credentialsLoading, identityRefreshStatus } = useGtaWorldAuth();
+  // Maintainer-only surfaces (Casings Directory): explicit allowlist from
+  // VITE_MAINTAINER_IDS (root .env), matched against UCP username / uid / email.
+  const { user: authUser, claims: authClaims } = useAuth();
+  const isMaintainer = useMemo(() => isMaintainerSession({
+    envValue: getMaintainerEnvValue(),
+    claims: authClaims,
+    firebaseUser: authUser,
+    oauthUser: realUser,
+  }), [authClaims, authUser, realUser]);
+  // Never leave a non-maintainer parked on the gated view (e.g. after logout).
+  useEffect(() => {
+    if (activeView === 'casings' && !isMaintainer) setActiveView('morgue');
+  }, [activeView, isMaintainer]);
 
   // ── Initial auth check — show loader until auth is fully resolved ──
   const [authChecking, setAuthChecking] = useState(true);
@@ -1905,6 +1921,13 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
                     className={`form-item${activeView === 'leo' ? ' active' : ''}`}>
                     <span className="dot" />LEO Reports
                   </div>
+                  {isMaintainer && (
+                    <div onClick={() => { setActiveView('casings'); setSelectedForm(null); setFormValues({}); setMobileNavOpen(false); }}
+                      className={`form-item${activeView === 'casings' ? ' active' : ''}`}
+                      title="Website Developer / Maintainer only">
+                      <span className="dot" />Casings Directory
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1968,8 +1991,8 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
             <i className={`fas ${sidebarCollapsed ? 'fa-chevron-right' : 'fa-chevron-left'}`} />
           </button>
           <div className="topbar-title">
-            <h1>{activeView === 'morgue' ? 'Morgue Records' : activeView === 'leo' ? 'LEO Reports' : activeForm?.name || 'No Form Selected'}</h1>
-            {activeView === 'morgue' ? <span className="case-tag">Database</span> : activeView === 'leo' ? <span className="case-tag">Law Enforcement</span> : activeForm && <span className="case-tag">{activeForm.accessType || 'General'}</span>}
+            <h1>{activeView === 'casings' ? 'Casings Directory' : activeView === 'morgue' ? 'Morgue Records' : activeView === 'leo' ? 'LEO Reports' : activeForm?.name || 'No Form Selected'}</h1>
+            {activeView === 'casings' ? <span className="case-tag">Maintainer</span> : activeView === 'morgue' ? <span className="case-tag">Database</span> : activeView === 'leo' ? <span className="case-tag">Law Enforcement</span> : activeForm && <span className="case-tag">{activeForm.accessType || 'General'}</span>}
           </div>
           <div className="topbar-center">
             <ServiceStatusTicker />
@@ -2119,8 +2142,18 @@ const NewUIPrototype = ({ basicMode = false, initialView = null, autoLoad = null
         <div className="content-row">
 
           {/* ─── MAIN CONTENT ─── */}
-          <div className="main-content" key={activeView === 'morgue' ? 'morgue' : activeView === 'leo' ? 'leo' : activeForm?.firebaseKey || 'empty'}>
-            {activeView === 'leo' ? (
+          <div className="main-content" key={activeView === 'casings' ? 'casings' : activeView === 'morgue' ? 'morgue' : activeView === 'leo' ? 'leo' : activeForm?.firebaseKey || 'empty'}>
+            {activeView === 'casings' ? (
+              isMaintainer ? (
+                <CasingsDirectory
+                  records={morgueRecords || []}
+                  isLoading={morgueLoading || isLoadingData}
+                  morgueScope={morgueScope}
+                  ensureFullMorgueRecords={ensureFullMorgueRecords}
+                  isAuthenticated={isAuthenticated}
+                />
+              ) : null
+            ) : activeView === 'leo' ? (
               <div className="pmc pmc-embed">
                 <LeoView
                   leo={leo}
