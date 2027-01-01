@@ -69,6 +69,8 @@ tools/*
 !tools/mirror-scheduled-reports.mjs
 # Cloud Functions gen2 post-incident triage (are containers starting?)
 !tools/probe-functions.mjs
+# PHMC Discord member-list watcher (new joins + role changes)
+!tools/discord-member-watch.mjs
 tools/service-account.json
 docs/
 
