@@ -71,6 +71,7 @@ tools/*
 !tools/probe-functions.mjs
 # PHMC Discord member-list watcher (new joins + role changes)
 !tools/discord-member-watch.mjs
+!tools/discord-member-watch-daemon.mjs
 tools/service-account.json
 docs/
 

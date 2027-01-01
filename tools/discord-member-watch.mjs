@@ -6,10 +6,11 @@
  * keeps a baseline snapshot at discord-bot/data/member-watch/member_list.json,
  * and prints ONLY new joins and role changes (added/removed roles per member).
  *
- * Designed to be used as the `check` command of an OpenChamber scheduled task:
+ * Normally run every minute by tools/discord-member-watch-daemon.mjs, which
+ * feeds the printed change summary directly into the OpenChamber session:
  *   - baseline saved silently on the first run
- *   - no changes      -> prints nothing, exit 0 (run skipped)
- *   - changes found   -> prints the change summary, exit 0 (run proceeds)
+ *   - no changes      -> prints nothing, exit 0
+ *   - changes found   -> prints the change summary, exit 0
  *   - fetch/API error -> logs to <state dir>/watch-errors.log, exit 1
  *
  * Usage:
